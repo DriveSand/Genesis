@@ -4,6 +4,8 @@ import asyncio
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
+from exceptions import InputDataError
+from scripts.config_manager import SORT_BY_VALUES, SORT_ORDER_VALUES
 from scripts.web_backend.helpers import (
     decode_cursor,
     dir_fingerprint,
@@ -24,25 +26,61 @@ def _resume(items: list[dict], cursor: dict, same) -> int:
     return 0
 
 
+def _sort_values(request: Request, sort_by: str | None,
+                 sort_order: str | None) -> tuple[str, str]:
+    """排序参数缺省时取配置值; 非法值直接拒绝。"""
+    state = request.app.state.genesis
+    by = sort_by or str(state.config.get_config("SortBy"))
+    order = sort_order or str(state.config.get_config("SortOrder"))
+    if by not in SORT_BY_VALUES:
+        raise InputDataError(f"Invalid sort field: {by}")
+    if order not in SORT_ORDER_VALUES:
+        raise InputDataError(f"Invalid sort order: {order}")
+    return by, order
+
+
+def _sort_entries(folders: list[dict], files: list[dict],
+                  sort_by: str, sort_order: str) -> None:
+    """文件夹始终在前; 文件夹按名称排序, 文件按所选字段排序。
+
+    文件先按名称升序排序, 再按数值字段稳定排序: 这样反序时数值倒序,
+    同值时仍保持名称升序。
+    """
+    reverse = sort_order == "desc"
+    folders.sort(key=lambda c: c["name"].lower(), reverse=reverse)
+    files.sort(key=lambda f: f["name"].lower())
+    if sort_by == "name":
+        files.sort(key=lambda f: f["name"].lower(), reverse=reverse)
+    elif sort_by == "add_time":
+        files.sort(key=lambda f: int(f.get("add_time") or 0),
+                   reverse=reverse)
+    elif sort_by == "file_size":
+        files.sort(key=lambda f: int(f.get("file_size") or 0),
+                   reverse=reverse)
+
+
 @router.get("/contents")
 def contents(request: Request, path: str = "/", max_quantity: int = 50,
-             cursor: str | None = None) -> dict:
+             cursor: str | None = None,
+             sort_by: str | None = None,
+             sort_order: str | None = None) -> dict:
     """返回目录内容: 先返回 folders, 全部返回完后返回 files。
 
-    max_quantity 限制本次 folders + files 的总数 (最小 10) 。
+    max_quantity 限制本次 folders + files 的总数 (最小 10) ;
+    排序参数缺省时使用配置中的 SortBy / SortOrder。
     """
     state = request.app.state.genesis
     quantity = max(10, min(int(max_quantity or 50), 500))
+    sort_by, sort_order = _sort_values(request, sort_by, sort_order)
     cur = decode_cursor(cursor)
 
     dir_uuid, dir_full = resolve_dir_uuid(state, path)
     parent_rel = rel_of(dir_full)
-    folders = sorted(state.db.list_paths(dir_uuid),
-                     key=lambda c: c["name"].lower())
+    folders = state.db.list_paths(dir_uuid)
     info_cache: dict[int, dict] = {}
     files = [file_object(state, r, info_cache)
              for r in state.db.list_files_by_path(dir_uuid)]
-    files.sort(key=lambda f: (-f["add_time"], f["name"].lower()))
+    _sort_entries(folders, files, sort_by, sort_order)
 
     if cur is None:
         start_folder, start_file = 0, 0

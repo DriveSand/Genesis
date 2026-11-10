@@ -3,6 +3,7 @@ import Icon from './Icon.vue'
 import { ref } from 'vue'
 import {
   exitSearch,
+  exitSelectionMode,
   goUp,
   navigate,
   refresh,
@@ -74,6 +75,8 @@ function clearSearch(): void {
       <button class="btn ghost small" :disabled="store.path === '/' && !store.inSearch"
               @click="goUp">返回上级</button>
       <button class="btn ghost small" @click="refresh">刷新</button>
+      <button v-if="store.selecting" class="btn ghost small selection-exit"
+              @click="exitSelectionMode">退出选择</button>
       <nav class="crumbs">
         <template v-if="store.inSearch">
           <span class="crumb active">搜索结果 · {{ store.searchSummary }}</span>
@@ -168,6 +171,15 @@ function clearSearch(): void {
   height: 40px;
   padding: 0 26px;
   border-top: 1px solid var(--border);
+}
+
+.selection-exit {
+  color: var(--accent);
+}
+
+.selection-exit:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
 }
 
 .crumbs {

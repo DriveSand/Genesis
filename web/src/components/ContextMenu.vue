@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { api } from '../api'
 import {
   closeContext,
@@ -7,15 +8,23 @@ import {
   deleteTargets,
   downloadSingle,
   downloadTargets,
+  enterSelectionMode,
+  exitSelectionMode,
   imagePathOf,
   navigate,
+  openBulkEditor,
   openEditor,
   openInNewTab,
   openMoveDialog,
+  regenerateSelectedThumbnails,
   regenerateThumbnail,
   renameTarget,
   reparseFolderMetadata,
   reparseMetadata,
+  reparseSelectedMetadata,
+  selectedFileEntries,
+  selectedFolderEntries,
+  selectedTargets,
   store,
   toastError,
   visibleFiles,
@@ -23,6 +32,10 @@ import {
 import type { SearchFile } from '../types'
 
 const target = () => store.context.target
+
+const hasSelection = computed(() => selectedTargets.value.length > 0)
+const onlyFiles = computed(() => selectedFileEntries.value.length > 0
+  && selectedFolderEntries.value.length === 0)
 
 function asSearchFile(): SearchFile | null {
   const t = target()
@@ -105,6 +118,69 @@ function copy(): void {
   if (t) openMoveDialog([t], 'copy')
 }
 
+// ---- 选择状态 ----
+
+function selectMode(): void {
+  closeContext()
+  enterSelectionMode()
+}
+
+function selectThis(): void {
+  const t = target()
+  closeContext()
+  if (t) enterSelectionMode(t)
+}
+
+function copySelected(): void {
+  if (!hasSelection.value) return
+  closeContext()
+  openMoveDialog([...selectedTargets.value], 'copy')
+}
+
+function moveSelected(): void {
+  if (!hasSelection.value) return
+  closeContext()
+  openMoveDialog([...selectedTargets.value], 'move')
+}
+
+function downloadSelected(): void {
+  if (!hasSelection.value) return
+  closeContext()
+  const files = selectedFileEntries.value.map((f) => ({
+    kind: 'file' as const, name: f.name, path: f.path, sha256: f.sha256,
+  }))
+  const folders = selectedFolderEntries.value.map((f) => ({
+    kind: 'folder' as const, name: f.name, path: f.path,
+  }))
+  void downloadTargets(files, folders)
+}
+
+function removeSelected(): void {
+  if (!hasSelection.value) return
+  closeContext()
+  void deleteTargets([...selectedTargets.value])
+}
+
+function reparseSelected(): void {
+  closeContext()
+  void reparseSelectedMetadata()
+}
+
+function editSelected(): void {
+  closeContext()
+  openBulkEditor()
+}
+
+function regenerateSelected(): void {
+  closeContext()
+  void regenerateSelectedThumbnails()
+}
+
+function quitSelection(): void {
+  closeContext()
+  exitSelectionMode()
+}
+
 function openFolder(): void {
   const t = target()
   closeContext()
@@ -128,25 +204,51 @@ function uploadHere(): void {
   <div class="menu panel"
        :style="{ left: `${store.context.x}px`, top: `${store.context.y}px` }"
        @click.stop>
-    <template v-if="!store.context.target">
+    <template v-if="store.selecting">
+      <template v-if="onlyFiles">
+        <button class="item" @click="editSelected">编辑信息</button>
+        <button class="item" @click="reparseSelected">重新读取所选项目元数据</button>
+        <button class="item" @click="regenerateSelected">重新生成所选项目缩略图</button>
+      </template>
+      <template v-if="store.context.target">
+        <button class="item" :disabled="!hasSelection" @click="moveSelected">
+          将所选项目移动到…
+        </button>
+        <button class="item" :disabled="!hasSelection" @click="copySelected">
+          将所选项目复制到…
+        </button>
+        <button class="item" :disabled="!hasSelection" @click="downloadSelected">
+          下载所选项目
+        </button>
+        <div class="sep"></div>
+        <button class="item danger" :disabled="!hasSelection" @click="removeSelected">
+          删除所选项目
+        </button>
+      </template>
+      <button v-else class="item" @click="quitSelection">退出选择</button>
+    </template>
+    <template v-else-if="!store.context.target">
+      <button class="item" @click="selectMode">选择</button>
       <button class="item" @click="createFolderHereAction">新建文件夹</button>
       <button class="item" @click="uploadHere">上传文件到此处</button>
     </template>
     <template v-else-if="store.context.target.kind === 'file'">
       <button class="item" @click="view">在新窗口查看</button>
+      <button class="item" @click="selectThis">选择</button>
       <button class="item" @click="edit">编辑信息</button>
       <button class="item" @click="copyPrompt">复制提示词</button>
       <button class="item" @click="reparse">重新读取元数据</button>
-      <button class="item" @click="rename">重命名</button>
-      <button class="item" @click="download">下载此图像</button>
       <button class="item" @click="regenerate">重新生成此图像缩略图</button>
+      <button class="item" @click="rename">重命名</button>
       <button class="item" @click="move">移动到…</button>
       <button class="item" @click="copy">复制到…</button>
+      <button class="item" @click="download">下载此图像</button>
       <div class="sep"></div>
       <button class="item danger" @click="remove">删除此图像</button>
     </template>
     <template v-else>
       <button class="item" @click="openFolder">打开</button>
+      <button class="item" @click="selectThis">选择</button>
       <button class="item" @click="reparseFolder">重新读取此文件夹内的图片元数据</button>
       <button class="item" @click="rename">重命名</button>
       <button class="item" @click="move">移动到…</button>
@@ -162,7 +264,9 @@ function uploadHere(): void {
 .menu {
   position: fixed;
   z-index: 110;
-  min-width: 210px;
+  min-width: 220px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 4px 0;
   background: #202020;
 }
@@ -176,10 +280,16 @@ function uploadHere(): void {
   text-align: left;
   color: var(--text);
   font-size: 12.5px;
+  white-space: nowrap;
 }
 
-.item:hover {
+.item:hover:not(:disabled) {
   background: var(--control-hover);
+}
+
+.item:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .item.danger {

@@ -141,6 +141,17 @@ class MetadataUpdateRequest(BaseModel):
     change: MetadataChange
 
 
+class BulkMetadataChange(BaseModel):
+    """批量编辑只开放工具与分级两个字段。"""
+    tool: str | None = None
+    rating: int | None = None
+
+
+class BulkMetadataUpdateRequest(BaseModel):
+    targets: list[TargetRef] = Field(min_length=1)
+    change: BulkMetadataChange
+
+
 # ---------------------------------------------------------------------- #
 # 上传
 # ---------------------------------------------------------------------- #

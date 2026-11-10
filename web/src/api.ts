@@ -86,12 +86,15 @@ export const api = {
   regenerateThumbnails: () =>
     request<{ ok: boolean; files: number }>('/api/v1/settings/regenerate-thumbnails', jsonInit({})),
 
-  contents: (path: string, maxQuantity: number, cursor = '') => {
+  contents: (path: string, maxQuantity: number, cursor = '',
+             sortBy = '', sortOrder = '') => {
     const params = new URLSearchParams({
       path,
       max_quantity: String(maxQuantity),
     })
     if (cursor) params.set('cursor', cursor)
+    if (sortBy) params.set('sort_by', sortBy)
+    if (sortOrder) params.set('sort_order', sortOrder)
     return request<ContentsResponse>(`/api/v1/directories/contents?${params}`)
   },
 
@@ -103,6 +106,13 @@ export const api = {
 
   updateMetadata: (target: { name: string; path: string }, change: Record<string, unknown>) =>
     request<{ ok: boolean }>('/api/v1/images/metadata/update', jsonInit({ target, change })),
+
+  bulkUpdateMetadata: (
+    targets: Array<{ name: string; path: string }>,
+    change: { tool?: string; rating?: number },
+  ) =>
+    request<{ ok: boolean; updated: number; failed: number }>(
+      '/api/v1/images/metadata/bulk-update', jsonInit({ targets, change })),
 
   reparseMetadata: (imagePath: string) =>
     request<{ ok: boolean; has_metadata: boolean; tool: string }>(

@@ -30,6 +30,10 @@ if TYPE_CHECKING:
 CONFIG_FILE_NAME = "config.json"
 EXTERNAL_FOLDER_FILE = "external_folder.json"
 
+# 文件排序字段与方向 (目录内容接口与设置校验共用)
+SORT_BY_VALUES = ("name", "add_time", "file_size")
+SORT_ORDER_VALUES = ("asc", "desc")
+
 DEFAULT_CONFIG: dict[str, Any] = {
     # 以下配置会随客户端更改动态修改
     "EnableThumbnail": True,  # 启用预览图预览（开启以后会同步开启预览图生成）
@@ -41,6 +45,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "SafeBrowsingMode": False,  # 安全浏览模式（只显示G级别的图像）
     # 开始模糊的等级。-1=None（不模糊）；0=G；1=PG-13；2=R；3=X；4=XXX
     "BlurLevel": 2,
+    # 目录内容排序: 名称 / 添加时间 / 文件大小, 正序 asc / 反序 desc
+    "SortBy": "name",
+    "SortOrder": "asc",
     # 数据库写空闲多少分钟后自动执行 WAL checkpoint（0 = 关闭）。重启程序生效
     "DatabaseIdleCheckpointMinutes": 10,
 }

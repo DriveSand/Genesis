@@ -5,7 +5,7 @@ Genesis 的 ComfyUI 解析器通过 **节点 `class_type`** 识别工作流中�
 说明：
 
 - 节点名必须与 API 工作流 `prompt` JSON 中的 `class_type` **完全一致**（区分大小写）。
-- “提示词”指正向 / 反向提示词文本；“模型”指 Checkpoint / LoRA；“放大”指放大模型（写入解析结果的 `models.upscales`）。
+- “提示词”指正向 / 反向提示词文本；“模型”指 Checkpoint / LoRA / Embedding；“放大”指放大模型（写入解析结果的 `models.upscales`）。
 - 未列出的自定义节点仍可能通过“通用兜底”规则提取部分字段，见文末。
 - 图片同时带有 A1111 infotext 时，ComfyUI 解析结果缺失的字段会由 A1111 infotext 补齐。
 - 包标识优先取自 ComfyUI 工作流节点的 `properties.cnr_id` / `properties.aux_id`；未在样本工作流中出现的包按节点类名或常见标识标注，无法确认归属的节点单独说明。
@@ -78,6 +78,35 @@ Genesis 的 ComfyUI 解析器通过 **节点 `class_type`** 识别工作流中�
 - Baked VAE 不记录。
 
 > `Control Net Stacker` 等其它 Efficiency 节点不参与元数据解析。
+
+---
+
+## efficiency-nodes-ED
+
+**包标识**：`efficiency-nodes-ED`（Efficiency Nodes ED 分支，节点名带表情后缀）
+
+### 支持的节点
+
+| 节点（class_type） | 解析类型 | 提取内容 |
+|---|---|---|
+| `Efficient Loader 💬ED` | 提示词 + 模型 | Checkpoint、LoRA 堆、正负提示词、`seed` / `cfg` / `sampler_name` / `scheduler` |
+| `LoRA Stacker 💬ED` | 模型 | 槽位中的 LoRA（`input_mode` 决定权重来源），并继续回溯 `lora_stack` |
+| `Embedding Stacker 💬ED` | 模型 | `positive/negative_embedding_N` 记录为 `models.embeddings`，并继续回溯 `lora_stack` |
+| `Get Booru Tag 💬ED` | 提示词 | 按节点实现拼接 `text_a` + `text_b` + `text_c` |
+| `Simple Text 💬ED` | 提示词 | 读取 `text`；可选 `text_a` 作为前缀 |
+| `Ultimate SD Upscale 💬ED` | 放大 | 读取 `upscale_model` |
+| `Save Image 🔔ED` | 输出节点 | 作为回溯起点 |
+| `KSampler (Efficient) 💬ED` | 采样器 | 与核心 KSampler 相同；参数大多来自上下文 |
+
+**细节**：
+
+- `Efficient Loader 💬ED` 的 `ckpt_name` 为 `"None"` / `"🔌 ext model input"` 时忽略；`Baked VAE` 不记录。
+- `LoRA Stacker 💬ED`：`input_mode: "simple"` 时权重取 `lora_wt_N`，`"advanced"` 时取 `model_str_N`；名称为 `"None"`、权重为 0 或 `lora_name_N_toggle` 为 `false` 的槽位跳过。`lora_stack` 输入可连接 `Embedding Stacker 💬ED`，两类条目都会继续回溯。
+- `Embedding Stacker 💬ED`：不同版本使用 `positive/negative_emphasis_N` 或 `pos_weight_N` / `neg_weight_N` 权重键，均受支持；权重为 0 或名称为 `"None"` 的条目跳过。嵌入模型名称按最后一个下划线拆分 `name` / `version`（与 VAE 相同），权重不写入数据库。
+- `Get Booru Tag 💬ED` 按节点源码拼接：各段去掉首尾的空格/逗号/换行，非空段后接 `",\n\n"`，最后一段直接连接，整体再去掉尾部分隔符；`//` 与 `/* */` 注释会被移除。
+- 工作流中没有可用的 KSampler（例如采样节点被 bypass、仅做面部修复/放大）时，解析器会从输出路径回溯最近的 `Efficient Loader` 补齐提示词、采样参数与模型。
+- `Context Big (rgthree)` 显式覆盖的 `seed` / `steps` / `cfg` / `sampler_name` / `scheduler` 会在其他来源缺失时使用（如 `steps` 连接 `Int Holder 💬ED`）。
+- `FaceDetailer 💬ED` 的采样参数与检测模型不记录；`Ultimate SD Upscale 💬ED` 只记录放大模型。
 
 ---
 
@@ -261,6 +290,7 @@ Genesis 的 ComfyUI 解析器通过 **节点 `class_type`** 识别工作流中�
 | `CLIPTextEncodeSDXL` | 提示词 | `text_g` 与 `text_l`；相同则取一份，否则按 `",\n"` 合并 |
 | `CLIPTextEncodeSDXLRefiner` | 提示词 | `text` |
 | `ConditioningCombine` | 提示词 | 合并 `conditioning_1` 与 `conditioning_2`（`", "`） |
+| `ConditioningConcat` | 提示词 | `conditioning_to` 后直接连接 `conditioning_from`；衔接处缺少标点时在尾随空白前补 `","` |
 | `ControlNetApplyAdvanced` | 提示词 | 透传正 / 负分支的条件 |
 | `ControlNetApplySD3` | 提示词 | 透传正 / 负分支的条件 |
 | `ControlNetApply` | 提示词 | 透传 `conditioning` |
@@ -285,8 +315,13 @@ Genesis 的 ComfyUI 解析器通过 **节点 `class_type`** 识别工作流中�
 3. **标量节点**
    - 链接节点若带有 `value`、`string`，或仅有两个输入且含 `seed`，则将其解析为对应标量。
 4. **输出回溯**
-   - 默认从 `SaveImage` / `Image Save` / `SDPromptSaver` 等输出节点开始，查找距离输出最近的采样器；
+   - 默认从 `SaveImage` / `Image Save` / `SDPromptSaver` / `Save Image 🔔ED` 等输出节点开始，查找距离输出最近的采样器；
    - 如果工作流没有已知输出节点，则从全部节点开始尝试。
+5. **参数来源加载器**
+   - 没有可用采样器，或采样器缺少提示词 / 采样参数 / 模型时，从输出路径回溯最近的 `Efficient Loader`（含 `Efficient Loader 💬ED`）补齐。
+6. **上下文覆盖**
+   - `Context Big (rgthree)` / `Context (rgthree)` 中显式连接的 `seed` / `steps` / `cfg` / `sampler_name` / `scheduler` 在其他来源缺失时使用。
+   - 标量节点支持 `value` / `output_int` / `seed` / `string` 字段（如 `Int Holder 💬ED`）。
 
 兜底规则只能提取结构可识别的字段；遇到未知或结构复杂的节点时，图片仍会正常入库，但可能缺少提示词、模型或部分采样参数。
 
@@ -335,4 +370,5 @@ def extract_upscale(inputs, ctx):
 | `ctx.inline_loras(text)` | 解析 `<lora:...>` / `<lyco:...>` 标签 |
 | `ctx.model(value)` | 递归解析模型链，返回 `(checkpoint, loras)` |
 | `ctx.loras(value)` | 只取模型链中的 LoRA 列表 |
+| `ctx.embedding(name, weight)` | 记录一个嵌入模型（自动按最后一个下划线拆分 name/version，同一链内去重） |
 | `ctx.upscale(value)` | 沿放大模型链接解析文件名 |

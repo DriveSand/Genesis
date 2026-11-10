@@ -9,7 +9,13 @@ import {
   toast,
   toastError,
 } from '../store'
-import { BLUR_LEVELS, RATING_NAMES, type Settings } from '../types'
+import {
+  BLUR_LEVELS,
+  RATING_NAMES,
+  SORT_FIELDS,
+  SORT_ORDERS,
+  type Settings,
+} from '../types'
 
 const cacheBytes = ref(0)
 const cacheFiles = ref(0)
@@ -57,6 +63,14 @@ function setNumber(key: 'ThumbnailShortSideSize' | 'GridCellSize'
 function setSelectNumber(key: 'BlurLevel' | 'NewlyAddedImageLevel',
                          event: Event): void {
   update({ [key]: Number((event.target as HTMLSelectElement).value) })
+}
+
+function setSortBy(event: Event): void {
+  update({ SortBy: (event.target as HTMLSelectElement).value as Settings['SortBy'] })
+}
+
+function setSortOrder(event: Event): void {
+  update({ SortOrder: (event.target as HTMLSelectElement).value as Settings['SortOrder'] })
 }
 
 function toggle(key: 'EnableThumbnail' | 'AutoRefresh' | 'SafeBrowsingMode'): void {
@@ -136,6 +150,20 @@ async function clearCache(): Promise<void> {
                    :value="store.settings.GridCellSize"
                    @change="setNumber('GridCellSize', $event, 64, 1024)" />
             <span class="muted">px</span>
+          </div>
+          <div class="line">
+            <span class="label">排序方式</span>
+            <select class="field select" :value="store.settings.SortBy"
+                    @change="setSortBy">
+              <option v-for="field in SORT_FIELDS" :key="field.value"
+                      :value="field.value">{{ field.label }}</option>
+            </select>
+            <select class="field select" :value="store.settings.SortOrder"
+                    @change="setSortOrder">
+              <option v-for="order in SORT_ORDERS" :key="order.value"
+                      :value="order.value">{{ order.label }}</option>
+            </select>
+            <span class="muted small">文件夹始终排在文件之前</span>
           </div>
           <div class="line">
             <span class="label">安全浏览模式</span>

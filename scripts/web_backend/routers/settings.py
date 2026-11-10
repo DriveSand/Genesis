@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 
 from exceptions import FileNotFoundError as FMFileNotFound
 from exceptions import InputDataError, NameConflictError
+from scripts.config_manager import SORT_BY_VALUES, SORT_ORDER_VALUES
 from scripts.logger import log
 from scripts.web_backend.helpers import iter_gallery_tree
 from scripts.web_backend.schemas import SettingsUpdateRequest
@@ -49,6 +50,12 @@ def _validate_change(change: dict[str, Any]) -> None:
                 or any(isinstance(v, bool) or v not in (0, 1, 2, 3, 4)
                        for v in levels)):
             raise InputDataError("ShowLevel must be a list of levels 0-4")
+    if "SortBy" in change and change["SortBy"] not in SORT_BY_VALUES:
+        raise InputDataError(
+            f"SortBy must be one of: {', '.join(SORT_BY_VALUES)}")
+    if "SortOrder" in change and change["SortOrder"] not in SORT_ORDER_VALUES:
+        raise InputDataError(
+            f"SortOrder must be one of: {', '.join(SORT_ORDER_VALUES)}")
 
 
 @router.get("")

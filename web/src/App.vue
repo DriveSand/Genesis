@@ -7,6 +7,7 @@ import QuickPanel from './components/QuickPanel.vue'
 import SearchPanel from './components/SearchPanel.vue'
 import ImageViewer from './components/ImageViewer.vue'
 import EditInfoModal from './components/EditInfoModal.vue'
+import BulkEditModal from './components/BulkEditModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import UploadPanel from './components/UploadPanel.vue'
 import MoveDialog from './components/MoveDialog.vue'
@@ -46,6 +47,7 @@ onBeforeUnmount(() => {
     <SearchPanel v-show="store.searchPanelOpen" />
     <ImageViewer v-if="store.viewerOpen" />
     <EditInfoModal v-if="store.editOpen" />
+    <BulkEditModal v-if="store.bulkEditOpen" />
     <SettingsModal v-if="store.settingsOpen" />
     <UploadPanel v-if="store.uploadOpen" />
     <MoveDialog v-if="store.moveOpen" />

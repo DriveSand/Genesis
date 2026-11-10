@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
 from exceptions import InputDataError, PathNotFoundError
+from scripts.logger import log
 from scripts.sha256 import normalize_sha256
 from scripts.thumbnail_gen import PRIORITY_INTERACTIVE
 from scripts.web_backend.helpers import (
@@ -14,7 +15,10 @@ from scripts.web_backend.helpers import (
     locate_file,
     split_image_path,
 )
-from scripts.web_backend.schemas import MetadataUpdateRequest
+from scripts.web_backend.schemas import (
+    BulkMetadataUpdateRequest,
+    MetadataUpdateRequest,
+)
 
 router = APIRouter(prefix="/api/v1/images", tags=["images"])
 
@@ -178,6 +182,40 @@ def update_metadata(request: Request, body: MetadataUpdateRequest) -> dict:
         state.db.update_file_models(loc["path_uuid"], loc["filename"],
                                     **model_updates)
     return {"ok": True}
+
+
+@router.post("/metadata/bulk-update")
+def bulk_update_metadata(request: Request,
+                         body: BulkMetadataUpdateRequest) -> dict:
+    """批量统一修改所选文件的工具与分级 (仅这两个字段)。
+
+    单个文件失败不影响其余文件; 返回成功/失败数量。
+    """
+    state = request.app.state.genesis
+    updates: dict = {}
+    if body.change.tool is not None:
+        updates["tool"] = str(body.change.tool)
+    if body.change.rating is not None:
+        rating = int(body.change.rating)
+        if rating not in _RATINGS:
+            raise InputDataError(f"Invalid rating: {rating}")
+        updates["rating"] = rating
+    if not updates:
+        raise InputDataError("No fields to update")
+
+    updated = 0
+    failed = 0
+    for target in body.targets:
+        try:
+            loc = locate_file(state, join_rel(target.path, target.name))
+            state.db.update_info(loc["info_id"], **updates)
+            updated += 1
+        except Exception as exc:  # noqa: BLE001 单个文件失败不影响其余文件
+            failed += 1
+            log.warning(
+                f"Bulk metadata update failed: "
+                f"{target.path}/{target.name} ({exc})")
+    return {"ok": True, "updated": updated, "failed": failed}
 
 
 @router.get("/thumbnail")

@@ -6,6 +6,8 @@ export interface Settings {
   AutoRefresh: boolean
   ShowLevel: number[]
   SafeBrowsingMode: boolean
+  SortBy: 'name' | 'add_time' | 'file_size'
+  SortOrder: 'asc' | 'desc'
   BlurLevel: number
   DatabaseIdleCheckpointMinutes: number
 }
@@ -131,6 +133,18 @@ export interface AdvancedQuery {
 }
 
 export const RATING_NAMES = ['G', 'PG-13', 'R', 'X', 'XXX'] as const
+
+// 目录内容排序 (文件夹始终排在文件之前)
+export const SORT_FIELDS = [
+  { value: 'name', label: '名称' },
+  { value: 'add_time', label: '添加时间' },
+  { value: 'file_size', label: '文件大小' },
+] as const
+
+export const SORT_ORDERS = [
+  { value: 'asc', label: '正序' },
+  { value: 'desc', label: '反序' },
+] as const
 
 // 开始模糊的等级: -1 表示不模糊任何等级 (None)
 export const BLUR_LEVELS = [
