@@ -462,7 +462,7 @@ function statusText(item: UploadItem): string {
 </script>
 
 <template>
-  <div class="overlay" @mousedown.self="close">
+  <div class="overlay">
     <div class="modal panel">
       <div class="panel-title">
         <span>上传文件 到 {{ store.path }}</span>
@@ -579,7 +579,7 @@ function statusText(item: UploadItem): string {
       <div class="dialog panel">
         <div class="panel-title">目标位置存在同名文件夹</div>
         <div class="dialog-body">
-          <p class="muted small">请选择每个同名文件夹的处理方式：合并（使用已有文件夹）或新建（追加 (N) 后缀）。</p>
+          <p class="muted small">请选择每个同名文件夹的处理方式：合并（使用已有文件夹）或新建（追加 (N) 后缀）</p>
           <div v-for="path in conflicts" :key="path" class="conflict-row">
             <span class="conflict-path">{{ path }}</span>
             <div class="row">

@@ -31,10 +31,24 @@ const DEFAULT_SETTINGS: Settings = {
   AutoRefresh: true,
   ShowLevel: [0, 1, 2, 3, 4],
   SafeBrowsingMode: false,
-  SortBy: 'add_time',
-  SortOrder: 'desc',
+  SortBy: 'name',
+  SortOrder: 'asc',
+  FoldersFirst: true,
   BlurLevel: 2,
   DatabaseIdleCheckpointMinutes: 10,
+  CivitaiApiKey: '',
+  CivitaiSiteDomain: 'civitai.com',
+  ProxyEnabled: false,
+  ProxyType: 'http',
+  ProxyHost: '',
+  ProxyPort: 0,
+  ProxyUsername: '',
+  ProxyPassword: '',
+  DownloadMaxConcurrent: 2,
+  DownloadMaxConnections: 2,
+  DownloadMaxRetries: 16,
+  DownloadRetryInterval: 10,
+  DownloadInterval: 2,
 }
 
 type SearchParams =
@@ -67,6 +81,7 @@ export const store = reactive({
   searchPanelOpen: false,
   settingsOpen: false,
   uploadOpen: false,
+  civitaiOpen: false,
   viewerOpen: false,
   viewerIndex: 0,
   viewerLoading: false,
@@ -83,6 +98,9 @@ export const store = reactive({
   selected: new Set<string>(),
   bulkEditOpen: false,
   toasts: [] as ToastItem[],
+  // 与后端的 SSE 连接状态: 断开提醒持续到重连成功
+  connectionLost: false,
+  connectionRestored: false,
   context: { open: false, x: 0, y: 0, target: null as ContextTarget | null },
   confirm: { open: false, title: '', message: '', danger: false },
   prompt: { open: false, title: '', label: '', value: '' },
@@ -100,6 +118,12 @@ let scanner: EventSource | null = null
 let refreshTimer: number | undefined
 let lastSearch: SearchParams | null = null
 let lastBasicText = ''
+let clientEvents: EventSource | null = null
+let clientReconnectTimer: number | undefined
+let connectionRestoreTimer: number | undefined
+let clientEverConnected = false
+let clientEventsEnabled = false
+let loadedFrontendVersion = ''
 
 // ---------------------------------------------------------------------- #
 // 展示与过滤
@@ -476,6 +500,7 @@ async function pushSettings(): Promise<void> {
     const { settings } = await api.updateSettings(change)
     store.settings = { ...DEFAULT_SETTINGS, ...settings }
     syncScanner()
+    toast('设置已更新', 'success')
   } catch (err) {
     toastError(err, '保存设置失败')
     await loadSettings()
@@ -485,13 +510,102 @@ async function pushSettings(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------- #
+// 浏览器 SSE: 首次连接/重连成功时接收资源版本, 断开后每秒重连
+// ---------------------------------------------------------------------- #
+
+function scheduleClientReconnect(): void {
+  if (!clientEventsEnabled || clientReconnectTimer !== undefined) return
+  clientReconnectTimer = window.setTimeout(() => {
+    clientReconnectTimer = undefined
+    if (clientEventsEnabled) connectClientEvents()
+  }, 1000)
+}
+
+function handleClientResource(event: MessageEvent): void {
+  try {
+    const data = JSON.parse(event.data)
+    const version = typeof data.frontend_version === 'string'
+      ? data.frontend_version : ''
+    if (!loadedFrontendVersion) {
+      loadedFrontendVersion = version
+      return
+    }
+    if (version && version !== loadedFrontendVersion) {
+      loadedFrontendVersion = version
+      window.location.reload()
+    }
+  } catch {
+    // 忽略异常事件数据
+  }
+}
+
+function connectClientEvents(): void {
+  if (!clientEventsEnabled || clientEvents !== null) return
+  const source = new EventSource('/api/v1/client/events')
+  clientEvents = source
+  source.onopen = () => {
+    const reconnected = store.connectionLost
+    store.connectionLost = false
+    clientEverConnected = true
+    if (reconnected) {
+      store.connectionRestored = true
+      if (connectionRestoreTimer !== undefined) {
+        window.clearTimeout(connectionRestoreTimer)
+      }
+      connectionRestoreTimer = window.setTimeout(() => {
+        store.connectionRestored = false
+        connectionRestoreTimer = undefined
+      }, 4000)
+    }
+  }
+  source.addEventListener('resource', (event) => {
+    handleClientResource(event as MessageEvent)
+  })
+  source.onerror = () => {
+    if (clientEvents === source) {
+      source.close()
+      clientEvents = null
+    }
+    if (!clientEventsEnabled) return
+    if (clientEverConnected) store.connectionLost = true
+    scheduleClientReconnect()
+  }
+}
+
+export function startClientEvents(): void {
+  if (clientEventsEnabled) return
+  clientEventsEnabled = true
+  if (clientEvents !== null || clientReconnectTimer !== undefined) return
+  connectClientEvents()
+}
+
+export function stopClientEvents(): void {
+  clientEventsEnabled = false
+  if (clientReconnectTimer !== undefined) {
+    window.clearTimeout(clientReconnectTimer)
+    clientReconnectTimer = undefined
+  }
+  if (connectionRestoreTimer !== undefined) {
+    window.clearTimeout(connectionRestoreTimer)
+    connectionRestoreTimer = undefined
+  }
+  if (clientEvents !== null) {
+    clientEvents.close()
+    clientEvents = null
+  }
+  store.connectionLost = false
+  store.connectionRestored = false
+}
+
 export function applySettings(change: Partial<Settings>): void {
   store.settings = { ...store.settings, ...change }
   pendingSettings = { ...pendingSettings, ...change }
   if ('AutoRefresh' in change) syncScanner()
   scheduleSettingsPush()
-  // 排序参数随目录请求发送, 修改后立即重读当前目录
-  if (('SortBy' in change || 'SortOrder' in change) && !store.inSearch) {
+  // 排序/分组参数随目录请求发送, 修改后立即重读当前目录
+  if (('SortBy' in change || 'SortOrder' in change
+       || 'FoldersFirst' in change) && !store.inSearch) {
     void loadContents(store.path, false)
   }
 }
@@ -526,9 +640,12 @@ export async function loadContents(path: string, append = false): Promise<void> 
   }
   const seq = append ? loadSeq : ++loadSeq
   try {
-    const data = await api.contents(
-      path, gridQuantity(), append ? store.cursor : '',
-      store.settings.SortBy, store.settings.SortOrder)
+    const data = await api.contents(path, gridQuantity(), {
+      cursor: append ? store.cursor : '',
+      sortBy: store.settings.SortBy,
+      sortOrder: store.settings.SortOrder,
+      foldersFirst: store.settings.FoldersFirst,
+    })
     if (seq !== loadSeq) return
     if (!append) {
       store.folders = data.folders
@@ -909,15 +1026,38 @@ export async function afterMetadataSaved(
   if (store.viewerOpen) await loadViewerDetails(true)
 }
 
-export async function reparseMetadata(file: { path: string; name: string }): Promise<void> {
-  const ok = await askConfirm(
+type ReparseMode = 'incremental' | 'overwrite'
+
+/** 选择元数据更新方式; 覆盖更新需要二次确认。取消返回 null。 */
+async function chooseReparseMode(): Promise<ReparseMode | null> {
+  const mode = await askChoice(
     '重新读取元数据',
-    '此操作会重新解析文件元数据，并覆盖数据库中现有的提示词、生成参数与模型信息。确定继续吗？',
-    { danger: true },
+    '请选择更新方式：\n'
+    + '增量更新：仅补全缺失字段，追加缺失模型\n'
+    + '覆盖更新：覆盖现有元数据与模型',
+    [
+      { label: '增量更新',value: 'incremental' },
+      { label: '覆盖更新', value: 'overwrite' },
+    ],
   )
-  if (!ok) return
+  if (!mode) return null
+  if (mode === 'overwrite') {
+    const ok = await askConfirm(
+      '警告：覆盖更新',
+      '覆盖更新会替换数据库中现有的提示词、生成参数与模型信息，'
+      + '且无法撤销。确定继续吗？',
+      { danger: true },
+    )
+    if (!ok) return null
+  }
+  return mode as ReparseMode
+}
+
+export async function reparseMetadata(file: { path: string; name: string }): Promise<void> {
+  const mode = await chooseReparseMode()
+  if (!mode) return
   try {
-    const result = await api.reparseMetadata(imagePathOf(file))
+    const result = await api.reparseMetadata(imagePathOf(file), mode)
     // 重新读取会刷新分辨率/文件大小: 只更新列表中对应条目, 不重读整个目录
     try {
       const meta = await api.metadata(imagePathOf(file))
@@ -953,16 +1093,11 @@ export async function reparseFolderMetadata(
   )
   if (!scope) return
   const recursive = scope === 'recursive'
-  const ok = await askConfirm(
-    '确认操作',
-    `将重新读取“${folder.name}”${recursive ? '及其所有子目录' : ''}内的图片元数据，`
-    + '并覆盖数据库中现有的提示词、生成参数与模型信息。确定继续吗？',
-    { danger: true },
-  )
-  if (!ok) return
+  const mode = await chooseReparseMode()
+  if (!mode) return
   toast('正在重新读取元数据…')
   try {
-    const result = await api.reparseFolderMetadata(folderPath, recursive)
+    const result = await api.reparseFolderMetadata(folderPath, recursive, mode)
     if (result.failed) {
       toast(`已重新读取 ${result.updated} 个文件，${result.failed} 个失败`,
             'info')
@@ -986,19 +1121,14 @@ export async function reparseFolderMetadata(
 export async function reparseSelectedMetadata(): Promise<void> {
   const files = selectedFileEntries.value
   if (!files.length) return
-  const ok = await askConfirm(
-    '重新读取所选项目元数据',
-    `将重新读取 ${files.length} 个文件的元数据，并覆盖数据库中现有的`
-    + '提示词、生成参数与模型信息。确定继续吗？',
-    { danger: true },
-  )
-  if (!ok) return
+  const mode = await chooseReparseMode()
+  if (!mode) return
   toast(`正在重新读取 ${files.length} 个文件的元数据…`)
   let updated = 0
   let failed = 0
   for (const file of files) {
     try {
-      await api.reparseMetadata(imagePathOf(file))
+      await api.reparseMetadata(imagePathOf(file), mode)
       updated += 1
     } catch {
       failed += 1
@@ -1092,8 +1222,11 @@ export async function initStandalone(imagePath: string): Promise<void> {
   try {
     const { settings } = await api.getSettings()
     store.settings = { ...DEFAULT_SETTINGS, ...settings }
-    const data = await api.contents(
-      parent, 500, '', store.settings.SortBy, store.settings.SortOrder)
+    const data = await api.contents(parent, 500, {
+      sortBy: store.settings.SortBy,
+      sortOrder: store.settings.SortOrder,
+      foldersFirst: store.settings.FoldersFirst,
+    })
     store.path = parent
     store.currentUuid = data.uuid
     store.currentName = parent === '/' ? '根'

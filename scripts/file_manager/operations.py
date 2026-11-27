@@ -592,10 +592,15 @@ class FileOperations:
     # 元数据解析
     # ------------------------------------------------------------------ #
 
-    def reparse_metadata(self, parent_path: str,
-                         filename: str) -> dict[str, Any]:
-        """重新读取文件元数据并写回数据库 (右键菜单)。"""
+    def reparse_metadata(self, parent_path: str, filename: str,
+                         mode: str = "overwrite") -> dict[str, Any]:
+        """重新读取文件元数据并写回数据库 (右键菜单)。
+
+        mode: overwrite=现有逻辑整体覆盖; incremental=只补全空字段并追加模型。
+        """
         mgr = self._mgr
+        if mode not in ("overwrite", "incremental"):
+            raise InputDataError(f"Invalid metadata update mode: {mode}")
         validate_name(filename)
         if mgr.parse_metadata is None:
             raise FileManagerError("Metadata parser is not available")
@@ -632,15 +637,22 @@ class FileOperations:
             log.info(f"No metadata found (resolution refreshed): "
                      f"{parent_path}/{filename}")
             return {}
-        mgr.db_helper.apply_metadata(parent_uuid, filename, int(row["info_id"]),
-                                     meta, physical)
-        log.info(f"Metadata reparsed: {parent_path}/{filename}")
+        if mode == "incremental":
+            mgr.db_helper.merge_metadata(
+                parent_uuid, filename, int(row["info_id"]), meta, physical)
+        else:
+            mgr.db_helper.apply_metadata(
+                parent_uuid, filename, int(row["info_id"]), meta, physical)
+        log.info(f"Metadata reparsed ({mode}): {parent_path}/{filename}")
         return meta
 
     def reparse_folder_metadata(self, folder_path: str,
-                                recursive: bool = False) -> dict[str, int]:
+                                recursive: bool = False,
+                                mode: str = "overwrite") -> dict[str, int]:
         """重新读取文件夹内全部图片的元数据, 返回统计结果。"""
         mgr = self._mgr
+        if mode not in ("overwrite", "incremental"):
+            raise InputDataError(f"Invalid metadata update mode: {mode}")
         kind, segments = split_logical_path(folder_path)
         if kind != "gallery":
             raise CrossRootError(
@@ -666,13 +678,14 @@ class FileOperations:
         failed = 0
         for parent, filename in targets:
             try:
-                self.reparse_metadata(parent, filename)
+                self.reparse_metadata(parent, filename, mode)
                 updated += 1
             except Exception as e:  # noqa: BLE001 单个文件失败不影响其余文件
                 failed += 1
                 log.warning(f"Metadata reparse failed: {parent}/{filename} ({e})")
         log.info(f"Folder metadata reparsed: {folder_path} "
-                 f"(recursive={recursive}, updated={updated}, failed={failed})")
+                 f"(recursive={recursive}, mode={mode}, "
+                 f"updated={updated}, failed={failed})")
         return {"files": len(targets), "updated": updated, "failed": failed}
 
     def reregister_subtree(self, physical_dir: str,

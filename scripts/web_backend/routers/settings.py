@@ -6,16 +6,50 @@ from fastapi import APIRouter, Request
 
 from exceptions import FileNotFoundError as FMFileNotFound
 from exceptions import InputDataError, NameConflictError
+from scripts import civitai_api
 from scripts.config_manager import SORT_BY_VALUES, SORT_ORDER_VALUES
 from scripts.logger import log
 from scripts.web_backend.helpers import iter_gallery_tree
-from scripts.web_backend.schemas import SettingsUpdateRequest
+from scripts.web_backend.schemas import (
+    CivitaiApiKeyRequest,
+    ProxyTestRequest,
+    SettingsUpdateRequest,
+)
 
 router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
 _SIZES = ("ThumbnailShortSideSize", "GridCellSize")
-_FLAGS = ("EnableThumbnail", "AutoRefresh", "SafeBrowsingMode")
+_FLAGS = ("EnableThumbnail", "AutoRefresh", "SafeBrowsingMode",
+          "FoldersFirst", "ProxyEnabled")
 _RATING_KEYS = ("NewlyAddedImageLevel",)
+_PROXY_TYPES = ("http", "socks5")
+_CIVITAI_DOMAINS = ("civitai.com", "civitai.red")
+_SECRET_KEYS = ("CivitaiApiKey", "ProxyPassword")
+_DOWNLOAD_INT_RANGES = {
+    "DownloadMaxConcurrent": (1, 16),
+    "DownloadMaxConnections": (1, 16),
+    "DownloadMaxRetries": (0, 10000),
+    "DownloadRetryInterval": (5, 60),
+    "DownloadInterval": (0, 60),
+}
+
+
+def _public_settings(config) -> dict[str, Any]:
+    """配置副本: API-KEY 与代理密码只返回掩码文本。"""
+    data = dict(config.config)
+    for key in _SECRET_KEYS:
+        data[key] = civitai_api.mask_secret(data.get(key))
+    return data
+
+
+def _strip_unchanged_secrets(change: dict[str, Any], config) -> dict[str, Any]:
+    """前端把掩码原样回传时视为"未修改", 不写入配置。"""
+    cleaned = dict(change)
+    for key in _SECRET_KEYS:
+        if key in cleaned and civitai_api.is_masked_secret(
+                cleaned[key], config.get_config(key)):
+            cleaned.pop(key)
+    return cleaned
 
 
 def _validate_change(change: dict[str, Any]) -> None:
@@ -57,20 +91,114 @@ def _validate_change(change: dict[str, Any]) -> None:
         raise InputDataError(
             f"SortOrder must be one of: {', '.join(SORT_ORDER_VALUES)}")
 
+    # ---- 外部服务 / 代理 / 下载 ----
+    for key in _SECRET_KEYS:
+        if key in change and not isinstance(change[key], str):
+            raise InputDataError(f"{key} must be a string")
+    if "ProxyType" in change and change["ProxyType"] not in _PROXY_TYPES:
+        raise InputDataError(
+            f"ProxyType must be one of: {', '.join(_PROXY_TYPES)}")
+    if "CivitaiSiteDomain" in change \
+            and change["CivitaiSiteDomain"] not in _CIVITAI_DOMAINS:
+        raise InputDataError(
+            "CivitaiSiteDomain must be one of: "
+            + ", ".join(_CIVITAI_DOMAINS))
+    for key in ("ProxyHost", "ProxyUsername"):
+        if key in change and not isinstance(change[key], str):
+            raise InputDataError(f"{key} must be a string")
+    if "ProxyPort" in change:
+        value = change["ProxyPort"]
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or not 0 <= value <= 65535:
+            raise InputDataError("ProxyPort must be an integer in [0, 65535]")
+    if change.get("ProxyEnabled") and (
+            "ProxyHost" in change or "ProxyPort" in change):
+        if not str(change.get("ProxyHost", "")).strip():
+            raise InputDataError("ProxyHost is required when proxy is enabled")
+        port = change.get("ProxyPort", 0)
+        if not 1 <= int(port) <= 65535:
+            raise InputDataError(
+                "ProxyPort must be in [1, 65535] when proxy is enabled")
+    for key, (minimum, maximum) in _DOWNLOAD_INT_RANGES.items():
+        if key not in change:
+            continue
+        value = change[key]
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or not minimum <= value <= maximum:
+            raise InputDataError(
+                f"{key} must be an integer in [{minimum}, {maximum}]")
+
 
 @router.get("")
 def get_settings(request: Request) -> dict:
-    """获取全部配置。"""
-    return {"settings": dict(request.app.state.genesis.config.config)}
+    """获取全部配置 (机密字段以掩码返回) 。"""
+    state = request.app.state.genesis
+    return {"settings": _public_settings(state.config)}
 
 
 @router.post("/update")
 def update_settings(request: Request, body: SettingsUpdateRequest) -> dict:
     """更新配置 (只发送发生改变的字段) 。"""
     state = request.app.state.genesis
-    _validate_change(body.change)
-    state.config.update_configs(dict(body.change))
-    return {"ok": True, "settings": dict(state.config.config)}
+    change = _strip_unchanged_secrets(dict(body.change), state.config)
+    _validate_change(change)
+    if change:
+        state.config.update_configs(change)
+    return {"ok": True, "settings": _public_settings(state.config)}
+
+
+@router.post("/civitai-key")
+def set_civitai_key(request: Request, body: CivitaiApiKeyRequest) -> dict:
+    """校验并保存 Civitai API-KEY; 校验失败时不写入配置。"""
+    state = request.app.state.genesis
+    key = body.api_key.strip()
+    if not key:
+        state.config.update_config("CivitaiApiKey", "")
+        return {"ok": True, "valid": False, "cleared": True,
+                "masked": civitai_api.mask_secret("")}
+    result = civitai_api.validate_api_key(key)
+    if result.get("valid"):
+        state.config.update_config("CivitaiApiKey", key)
+        return {
+            "ok": True,
+            "valid": True,
+            "id": result.get("id"),
+            "username": result.get("username"),
+            "masked": civitai_api.mask_secret(key),
+        }
+    return {
+        "ok": False,
+        "valid": False,
+        "error": result.get("error") or "API key validation failed",
+        "status": result.get("status"),
+    }
+
+
+@router.get("/proxy/system")
+def system_proxy() -> dict:
+    """读取系统代理配置 (密码以掩码返回) 。"""
+    detected = civitai_api.detect_system_proxy()
+    if detected.get("found"):
+        detected["ProxyPassword"] = civitai_api.mask_secret(
+            detected.get("ProxyPassword"))
+    return detected
+
+
+@router.post("/proxy/test")
+def test_proxy(request: Request, body: ProxyTestRequest) -> dict:
+    """测试前端草稿中的代理配置 (不写入配置文件) 。"""
+    state = request.app.state.genesis
+    source = body.model_dump()
+    source["ProxyEnabled"] = True
+    current_password = state.config.get_config("ProxyPassword")
+    password = source.get("ProxyPassword")
+    if isinstance(password, str) and (
+            "*****" in password
+            or civitai_api.is_masked_secret(password, current_password)):
+        source["ProxyPassword"] = current_password
+    if not source.get("ProxyHost") or not source.get("ProxyPort"):
+        raise InputDataError("Proxy host and port are required")
+    return civitai_api.test_proxy(source)
 
 
 @router.get("/thumbnail-cache")

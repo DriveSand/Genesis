@@ -9,6 +9,7 @@ from exceptions import (
     CrossRootError,
     DatabaseError,
     DirectoryNotEmptyError,
+    ExternalServiceError,
     FileManagerError,
     FileNotFoundError as FMFileNotFound,
     InputDataError,
@@ -53,6 +54,8 @@ def _http_status(exc: Exception) -> int:
         return 422
     if isinstance(exc, MetadataParserError):
         return 422
+    if isinstance(exc, ExternalServiceError):
+        return 502
     if isinstance(exc, (ConfigError, DatabaseError)):
         return 500
     return 500

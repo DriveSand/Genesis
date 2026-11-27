@@ -70,7 +70,7 @@ async function save(): Promise<void> {
       <div class="body">
         <p class="muted tip">
           将统一修改 {{ selectedFileEntries.length }} 个文件的以下字段；
-          选择“不修改”的字段保持原值。
+          选择“不修改”的字段保持原值
         </p>
 
         <div class="line">

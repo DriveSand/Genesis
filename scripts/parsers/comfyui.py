@@ -94,6 +94,12 @@ def parse(raw: "RawMetadata") -> dict[str, Any]:
     """解析 ComfyUI 工作流, 返回结构化元数据 (含 models 四键)。"""
     prompt = _load_json(raw.text.get("prompt"))
     nodes: dict[str, Any] = prompt if _is_node_graph(prompt) else {}
+    return parse_nodes(nodes, raw)
+
+
+def parse_nodes(nodes: dict[str, Any],
+                raw: "RawMetadata") -> dict[str, Any]:
+    """解析已提取的 API 工作流节点图 (供其他容器格式复用)。"""
     saver = _first_saver_inputs(nodes)
     ksampler, starts = _pick_ksampler(nodes)
     loader_id = _find_loader(nodes, starts)

@@ -8,6 +8,7 @@ import uvicorn
 
 from exceptions import DatabaseVersionError
 from folder_paths import FolderPath
+from scripts import civitai_api
 from scripts.config_manager import ConfigManager
 from scripts.database import DB_VERSION, DataBase
 from scripts.file_manager import FileManager
@@ -63,6 +64,18 @@ def _open_browser(host: str, port: int) -> None:
     if host in ("0.0.0.0", "::"):
         host = "127.0.0.1"
     webbrowser.open(f"http://{host}:{port}/")
+
+
+def _open_browser_if_idle(state: AppState, host: str, port: int) -> None:
+    """已有标签页在 SSE 重连窗口内连接时不再新开浏览器标签页。
+
+    前端 SSE 断开后每秒重连; 这里最多等待 4 秒, 让重启后仍在运行的
+    旧标签页有机会重新连接。前端发现资源版本变化时会自行刷新。
+    """
+    if state.client_seen.wait(4.0):
+        log.info("Existing browser tab detected; skipping browser launch")
+        return
+    _open_browser(host, port)
 
 
 class _GenesisServer(uvicorn.Server):
@@ -178,6 +191,8 @@ def main():
     log.info(f"Genesis {PROGRAM_VERSION} (database schema v{DATABASE_VERSION})")
 
     config = ConfigManager()
+    # 解析器/下载服务通过该客户端读取 API-KEY 与代理配置 (实时生效)
+    civitai_api.configure(config)
     try:
         # 同步完成建库/迁移 (含迁移前 WAL 回写与备份) 后, 才启动依赖数据库的服务
         db = DataBase(
@@ -191,6 +206,7 @@ def main():
         raise SystemExit(1) from exc
     fm: FileManager | None = None
     thumb: ThumbnailGenerator | None = None
+    state: AppState | None = None
     server: uvicorn.Server | None = None
     shutdown_done = threading.Event()
     try:
@@ -218,8 +234,10 @@ def main():
 
         app = create_app(state)
         if not args.headless_mode:
-            threading.Timer(1.5, _open_browser,
-                            args=(args.host, args.port)).start()
+            threading.Thread(
+                target=_open_browser_if_idle,
+                args=(state, args.host, args.port),
+                name="browser-launcher", daemon=True).start()
 
         log.info(f"Genesis listening on http://{args.host}:{args.port}/")
         # log_config=None: uvicorn 的 dictConfig 会关闭进程内已有的全部
@@ -250,6 +268,11 @@ def main():
                 thumb.shutdown(wait_for_pending=False)
             except Exception as exc:  # noqa: BLE001 单步失败不阻断后续清理
                 log.error(f"Thumbnail shutdown failed: {exc}", exc_info=True)
+        # 2.5) 通知第三方下载任务停止 (避免关闭数据库后仍写入)
+        if state is not None:
+            downloads = getattr(state, "civitai_downloads", None)
+            if downloads is not None:
+                downloads.shutdown()
         # 3) 停止目录监控与文件管理后台线程
         if fm is not None:
             try:

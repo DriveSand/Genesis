@@ -332,7 +332,8 @@ function ratingBadge(rating: number): string {
 
     <template v-else>
       <!-- 文件夹与图片在同一网格中顺次排列, 不换行分组 -->
-      <div v-if="visibleFolders.length || visibleFiles.length" class="grid">
+      <div v-if="visibleFolders.length || visibleFiles.length" class="grid"
+           :class="{ 'files-first': !store.settings.FoldersFirst }">
         <div v-for="folder in visibleFolders" :key="`${folder.path}/${folder.name}`"
              class="cell folder"
              :class="{ selected: isFolderSelected(folder) }"
@@ -383,7 +384,8 @@ function ratingBadge(rating: number): string {
             </template>
 
             <div v-if="!store.selecting" class="hover-actions" @click.stop>
-              <button class="icon-btn small" title="编辑信息" @click="openEditor(file)">
+              <button v-if="!store.readOnly" class="icon-btn small" title="编辑信息"
+                      @click="openEditor(file)">
                 <Icon name="edit" label="edit" />
               </button>
               <button class="icon-btn small" title="在新窗口查看" @click="openInNewTab(file)">
@@ -409,7 +411,9 @@ function ratingBadge(rating: number): string {
           ? '没有匹配的图片'
           : store.files.length
             ? '没有符合当前显示等级的图片'
-            : '此目录为空，拖入图片或点击上传' }}
+            : store.readOnly
+              ? '此目录为空'
+              : '此目录为空，拖入图片或点击上传' }}
       </div>
 
       <div v-if="store.loadingMore" class="load-more muted">加载更多…</div>
@@ -457,6 +461,11 @@ function ratingBadge(rating: number): string {
   gap: 16px 18px;
   padding: 14px 26px 0;
   justify-content: start;
+}
+
+/* 关闭“文件夹始终位于最前”后, 文件排在文件夹之前 */
+.grid.files-first .cell.folder {
+  order: 1;
 }
 
 .cell {

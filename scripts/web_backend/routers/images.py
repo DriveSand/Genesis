@@ -97,25 +97,27 @@ def metadata(request: Request, image_path: str) -> dict:
 
 
 @router.post("/metadata/refresh")
-def refresh_metadata(request: Request, image_path: str) -> dict:
+def refresh_metadata(request: Request, image_path: str,
+                     mode: str = "overwrite") -> dict:
     """重新读取图片元数据并写回数据库 (右键菜单: 重新读取元数据) 。
 
     分辨率与文件大小总会刷新; 图中没有生成元数据时 has_metadata 为 false。
     """
     state = request.app.state.genesis
     parent, filename = split_image_path(image_path)
-    meta = state.fm.reparse_metadata(parent, filename)
+    meta = state.fm.reparse_metadata(parent, filename, mode)
     return {"ok": True, "has_metadata": bool(meta),
             "tool": str(meta.get("tool") or "")}
 
 
 @router.post("/metadata/refresh-folder")
 def refresh_folder_metadata(request: Request, folder_path: str,
-                            recursive: bool = False) -> dict:
+                            recursive: bool = False,
+                            mode: str = "overwrite") -> dict:
     """重新读取文件夹内全部图片的元数据 (递归与否由 recursive 决定)。"""
     state = request.app.state.genesis
     result = state.fm.reparse_folder_metadata(
-        gallery_full(folder_path), recursive=recursive)
+        gallery_full(folder_path), recursive=recursive, mode=mode)
     return {"ok": True, **result}
 
 

@@ -7,6 +7,7 @@ from typing import Any, Callable, Literal
 
 from exceptions import PathNotFoundError
 from scripts.file_manager.db_helpers import DbHelper
+from scripts.file_manager.download import DownloadService
 from scripts.file_manager.mount_manager import MountManager
 from scripts.file_manager.operations import FileOperations
 from scripts.file_manager.path_utils import join_logical_path
@@ -51,9 +52,9 @@ class FileManager:
         self.readonly = ReadonlyGuard(self)
         self.readonly.build()
 
-        # 元数据解析器 (预留接口, 尚未编写时容错跳过)
+        # 元数据解析器
         try:
-            from scripts.parser_scheduler import parse_metadata  # type: ignore
+            from scripts.parser_scheduler import parse_metadata
             self.parse_metadata = parse_metadata
         except ImportError:
             self.parse_metadata = None
@@ -62,6 +63,7 @@ class FileManager:
         self.db_helper = DbHelper(self)
         self.operations = FileOperations(self)
         self.upload = UploadService(self)
+        self.download = DownloadService(self)
         self.watch = WatchService(self)
         self.mounts = MountManager(self)
         self.startup = StartupReconciler(self)
@@ -89,6 +91,7 @@ class FileManager:
         self.mounts.shutdown()
         self.sha.shutdown(wait=True, cancel_futures=True)
         self.upload.shutdown()
+        self.download.shutdown()
         self.whitelist.clear()
         # 读取流 (read_file) 由调用者负责关闭, 本模块不做跟踪回收
         log.info("FileManager shut down")
@@ -189,13 +192,15 @@ class FileManager:
             callback: Callable[[str | None, str | None], None]) -> None:
         self.operations.compute_sha256(parent_path, filename, callback)
 
-    def reparse_metadata(self, parent_path: str,
-                         filename: str) -> dict[str, Any]:
-        return self.operations.reparse_metadata(parent_path, filename)
+    def reparse_metadata(self, parent_path: str, filename: str,
+                         mode: str = "overwrite") -> dict[str, Any]:
+        return self.operations.reparse_metadata(parent_path, filename, mode)
 
     def reparse_folder_metadata(self, folder_path: str,
-                                recursive: bool = False) -> dict[str, int]:
-        return self.operations.reparse_folder_metadata(folder_path, recursive)
+                                recursive: bool = False,
+                                mode: str = "overwrite") -> dict[str, int]:
+        return self.operations.reparse_folder_metadata(
+            folder_path, recursive, mode)
 
     # ------------------------------------------------------------------ #
     # 上传流程
@@ -215,3 +220,25 @@ class FileManager:
                     ) -> None:
         self.upload.upload_move(source_filename, target_parent, sha256,
                                 destination, callback)
+
+    # ------------------------------------------------------------------ #
+    # 下载流程 (Civitai 等第三方媒体)
+    # ------------------------------------------------------------------ #
+
+    def open_download_file(self, original_filename: str):
+        return self.download.open_download_file(original_filename)
+
+    def discard_download(self, temp_name: str) -> None:
+        self.download.discard_download(temp_name)
+
+    def import_download(
+            self, temp_name: str, target_parent: str,
+            file_policy: str = "rename",
+            destination: Literal["mount", "local"] | None = None,
+            metadata_policy: str = "merge",
+            rating: int | None = None,
+            remote_meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.download.import_download(
+            temp_name, target_parent, file_policy, destination,
+            metadata_policy, rating, remote_meta)

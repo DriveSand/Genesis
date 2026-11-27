@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue'
-import { closeContext, init, store } from './store'
+import {
+  closeContext,
+  init,
+  startClientEvents,
+  stopClientEvents,
+  store,
+} from './store'
 import TopBar from './components/TopBar.vue'
 import MainView from './components/MainView.vue'
 import QuickPanel from './components/QuickPanel.vue'
@@ -10,6 +16,7 @@ import EditInfoModal from './components/EditInfoModal.vue'
 import BulkEditModal from './components/BulkEditModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import UploadPanel from './components/UploadPanel.vue'
+import CivitaiWizard from './components/CivitaiWizard.vue'
 import MoveDialog from './components/MoveDialog.vue'
 import ContextMenu from './components/ContextMenu.vue'
 import ChoiceDialog from './components/ChoiceDialog.vue'
@@ -32,10 +39,12 @@ function onWindowClick(event: MouseEvent): void {
 onMounted(() => {
   window.addEventListener('click', onWindowClick)
   void init()
+  startClientEvents()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('click', onWindowClick)
+  stopClientEvents()
 })
 </script>
 
@@ -50,6 +59,7 @@ onBeforeUnmount(() => {
     <BulkEditModal v-if="store.bulkEditOpen" />
     <SettingsModal v-if="store.settingsOpen" />
     <UploadPanel v-if="store.uploadOpen" />
+    <CivitaiWizard v-if="store.civitaiOpen" />
     <MoveDialog v-if="store.moveOpen" />
     <ContextMenu v-if="store.context.open" />
     <ConfirmDialog v-if="store.confirm.open" />

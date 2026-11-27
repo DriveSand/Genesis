@@ -183,8 +183,22 @@ MountConfig(logical_path: str, physical_path: str, readonly: bool, priority: int
 | `SafeBrowsingMode` | `bool` | `False` | 安全浏览模式（只显示 G 级图像） |
 | `SortBy` | `str` | `"name"` | 目录内容排序字段：`name` / `add_time` / `file_size` |
 | `SortOrder` | `str` | `"asc"` | 排序方向：`asc`（正序） / `desc`（反序） |
+| `FoldersFirst` | `bool` | `True` | 文件夹是否始终排在文件之前；关闭后文件排在文件夹之前 |
 | `BlurLevel` | `int` | `2` | 开始模糊的等级（-1=None 不模糊，0=G，1=PG-13，2=R，3=X，4=XXX） |
 | `DatabaseIdleCheckpointMinutes` | `int` | `10` | 数据库写空闲多少分钟后执行 WAL checkpoint（0=关闭，范围 0–1440）；**修改后重启程序生效** |
+| `CivitaiApiKey` | `str` | `""` | Civitai API-KEY；仅存储于本地配置文件，API 响应中始终以掩码形式返回 |
+| `CivitaiSiteDomain` | `str` | `"civitai.com"` | Civitai 站点：`civitai.com`（仅 SFW）/ `civitai.red`（无限制）；连接失败时自动回退另一域名 |
+| `ProxyEnabled` | `bool` | `False` | 是否启用代理（仅 Civitai / CivArchive 等第三方请求使用） |
+| `ProxyType` | `str` | `"http"` | 代理类型：`http` / `socks5` |
+| `ProxyHost` | `str` | `""` | 代理主机 |
+| `ProxyPort` | `int` | `0` | 代理端口（0=未设置，有效 1–65535） |
+| `ProxyUsername` | `str` | `""` | 代理用户名 |
+| `ProxyPassword` | `str` | `""` | 代理密码；API 响应中始终以掩码形式返回 |
+| `DownloadMaxConcurrent` | `int` | `2` | 同时下载的文件数（1–16） |
+| `DownloadMaxConnections` | `int` | `2` | 单个文件的最大连接数（1–16，Range 分片） |
+| `DownloadMaxRetries` | `int` | `16` | 最大重试数（0=无限制，0–10000） |
+| `DownloadRetryInterval` | `int` | `10` | 重试间隔秒数（5–60） |
+| `DownloadInterval` | `int` | `2` | 相邻文件下载开始的间隔秒数（0=无间隔，0–60） |
 
 ---
 

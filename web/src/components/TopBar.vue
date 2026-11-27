@@ -26,6 +26,10 @@ function openUpload(): void {
   store.uploadOpen = true
 }
 
+function openCloudFetch(): void {
+  store.civitaiOpen = true
+}
+
 function toggleQuick(): void {
   store.quickOpen = !store.quickOpen
   if (store.quickOpen) store.searchPanelOpen = false
@@ -57,7 +61,12 @@ function clearSearch(): void {
 
       <div class="actions">
         <span v-if="store.readOnly" class="readonly-tag">只读模式</span>
-        <button class="icon-btn" title="上传" @click="openUpload">
+        <button v-if="!store.readOnly" class="icon-btn" title="从云端拉取"
+                @click="openCloudFetch">
+          <Icon name="cloud-download" label="cloud-download" />
+        </button>
+        <button v-if="!store.readOnly" class="icon-btn" title="上传"
+                @click="openUpload">
           <Icon name="upload" label="upload" />
         </button>
         <button class="icon-btn" data-panel="quick"

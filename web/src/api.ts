@@ -1,8 +1,14 @@
 import type {
   AdvancedQuery,
+  CivitaiCollection,
+  CivitaiDownloadJob,
+  CivitaiFilePolicy,
+  CivitaiItem,
+  CivitaiMetadataPolicy,
   ContentsResponse,
   ImageMetadata,
   ModelsResponse,
+  ProxyTestStep,
   SearchResponse,
   Settings,
 } from './types'
@@ -77,6 +83,68 @@ export const api = {
   updateSettings: (change: Partial<Settings>) =>
     request<{ ok: boolean; settings: Settings }>('/api/v1/settings/update', jsonInit({ change })),
 
+  setCivitaiKey: (apiKey: string) => request<{
+    ok: boolean
+    valid: boolean
+    cleared?: boolean
+    id?: number
+    username?: string
+    masked?: string
+    error?: string
+  }>('/api/v1/settings/civitai-key', jsonInit({ api_key: apiKey })),
+
+  systemProxy: () => request<{
+    found: boolean
+    ProxyType?: 'http' | 'socks5'
+    ProxyHost?: string
+    ProxyPort?: number
+    ProxyUsername?: string
+    ProxyPassword?: string
+  }>('/api/v1/settings/proxy/system'),
+
+  testProxy: (config: {
+    ProxyType: string
+    ProxyHost: string
+    ProxyPort: number
+    ProxyUsername: string
+    ProxyPassword: string
+  }) => request<{ ok: boolean; steps: ProxyTestStep[] }>(
+    '/api/v1/settings/proxy/test', jsonInit(config)),
+
+  civitaiCollections: () =>
+    request<{ collections: CivitaiCollection[] }>('/api/v1/civitai/collections'),
+
+  civitaiItems: (collectionId: number, cursor?: string | number | null,
+                 types?: string[], ratings?: number[]) => {
+    const params = new URLSearchParams()
+    if (cursor !== undefined && cursor !== null && cursor !== '') {
+      params.set('cursor', String(cursor))
+    }
+    if (types && types.length) params.set('types', types.join(','))
+    if (ratings && ratings.length) params.set('ratings', ratings.join(','))
+    const suffix = params.toString() ? `?${params.toString()}` : ''
+    return request<{ items: CivitaiItem[]; nextCursor: string | number | null }>(
+      `/api/v1/civitai/collections/${collectionId}/items${suffix}`)
+  },
+
+  startCivitaiDownload: (body: {
+    collection_id: number
+    collection_name: string
+    target: string
+    file_policy: CivitaiFilePolicy
+    metadata_policy: CivitaiMetadataPolicy
+    media_types: string[]
+    ratings: number[]
+  }) => request<{ job: CivitaiDownloadJob }>(
+    '/api/v1/civitai/download', jsonInit(body)),
+
+  civitaiJob: (jobId: string) =>
+    request<{ job: CivitaiDownloadJob }>(`/api/v1/civitai/download/${jobId}`),
+
+  cancelCivitaiDownload: (jobId: string) =>
+    request<{ job: CivitaiDownloadJob }>(
+      `/api/v1/civitai/download/${jobId}/cancel`, { method: 'POST' }),
+
   thumbnailCache: () =>
     request<{ files: number; bytes: number; short_side: number }>('/api/v1/settings/thumbnail-cache'),
 
@@ -86,15 +154,22 @@ export const api = {
   regenerateThumbnails: () =>
     request<{ ok: boolean; files: number }>('/api/v1/settings/regenerate-thumbnails', jsonInit({})),
 
-  contents: (path: string, maxQuantity: number, cursor = '',
-             sortBy = '', sortOrder = '') => {
+  contents: (path: string, maxQuantity: number, options: {
+    cursor?: string
+    sortBy?: string
+    sortOrder?: string
+    foldersFirst?: boolean
+  } = {}) => {
     const params = new URLSearchParams({
       path,
       max_quantity: String(maxQuantity),
     })
-    if (cursor) params.set('cursor', cursor)
-    if (sortBy) params.set('sort_by', sortBy)
-    if (sortOrder) params.set('sort_order', sortOrder)
+    if (options.cursor) params.set('cursor', options.cursor)
+    if (options.sortBy) params.set('sort_by', options.sortBy)
+    if (options.sortOrder) params.set('sort_order', options.sortOrder)
+    if (options.foldersFirst !== undefined) {
+      params.set('folders_first', String(options.foldersFirst))
+    }
     return request<ContentsResponse>(`/api/v1/directories/contents?${params}`)
   },
 
@@ -114,16 +189,18 @@ export const api = {
     request<{ ok: boolean; updated: number; failed: number }>(
       '/api/v1/images/metadata/bulk-update', jsonInit({ targets, change })),
 
-  reparseMetadata: (imagePath: string) =>
+  reparseMetadata: (imagePath: string, mode: 'incremental' | 'overwrite') =>
     request<{ ok: boolean; has_metadata: boolean; tool: string }>(
-      `/api/v1/images/metadata/refresh?image_path=${encodeURIComponent(imagePath)}`,
+      `/api/v1/images/metadata/refresh?image_path=${encodeURIComponent(imagePath)}`
+      + `&mode=${mode}`,
       { method: 'POST' },
     ),
 
-  reparseFolderMetadata: (folderPath: string, recursive: boolean) =>
+  reparseFolderMetadata: (folderPath: string, recursive: boolean,
+                          mode: 'incremental' | 'overwrite') =>
     request<{ ok: boolean; files: number; updated: number; failed: number }>(
       `/api/v1/images/metadata/refresh-folder?folder_path=${encodeURIComponent(folderPath)}`
-      + `&recursive=${recursive ? 'true' : 'false'}`,
+      + `&recursive=${recursive ? 'true' : 'false'}&mode=${mode}`,
       { method: 'POST' },
     ),
 
