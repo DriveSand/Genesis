@@ -3,6 +3,7 @@ import Icon from './Icon.vue'
 import { ref } from 'vue'
 import {
   exitSearch,
+  exitSelectionMode,
   goUp,
   navigate,
   refresh,
@@ -23,6 +24,10 @@ function toggleAdvanced(): void {
 
 function openUpload(): void {
   store.uploadOpen = true
+}
+
+function openCloudFetch(): void {
+  store.civitaiOpen = true
 }
 
 function toggleQuick(): void {
@@ -56,13 +61,18 @@ function clearSearch(): void {
 
       <div class="actions">
         <span v-if="store.readOnly" class="readonly-tag">只读模式</span>
-        <button class="icon-btn" title="上传" @click="openUpload">
+        <button v-if="!store.readOnly" class="icon-btn" title="从云端拉取"
+                @click="openCloudFetch">
+          <Icon name="cloud-download" label="cloud-download" />
+        </button>
+        <button v-if="!store.readOnly" class="icon-btn" title="上传"
+                @click="openUpload">
           <Icon name="upload" label="upload" />
         </button>
         <button class="icon-btn" data-panel="quick"
                 :class="{ toggled: store.quickOpen }"
                 title="快速调整" @click="toggleQuick">
-          <Icon name="preview-open" label="quick" />
+          <Icon name="setting-config" label="quick" />
         </button>
         <button class="icon-btn" title="全局设置" @click="store.settingsOpen = true">
           <Icon name="setting" label="settings" />
@@ -74,10 +84,13 @@ function clearSearch(): void {
       <button class="btn ghost small" :disabled="store.path === '/' && !store.inSearch"
               @click="goUp">返回上级</button>
       <button class="btn ghost small" @click="refresh">刷新</button>
+      <button v-if="store.selecting" class="btn ghost small selection-exit"
+              @click="exitSelectionMode">退出选择</button>
+      <button v-if="store.inSearch" class="btn ghost small" 
+              @click="clearSearch">退出搜索</button>
       <nav class="crumbs">
         <template v-if="store.inSearch">
-          <span class="crumb active">搜索结果 · {{ store.searchSummary }}</span>
-          <button class="btn ghost small" @click="clearSearch">退出搜索</button>
+          <span class="crumb active">搜索结果 : {{ store.searchSummary }}</span>
         </template>
         <template v-else>
           <template v-for="(crumb, index) in store.breadcrumbs" :key="crumb.path">
@@ -168,6 +181,15 @@ function clearSearch(): void {
   height: 40px;
   padding: 0 26px;
   border-top: 1px solid var(--border);
+}
+
+.selection-exit {
+  color: var(--accent);
+}
+
+.selection-exit:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
 }
 
 .crumbs {

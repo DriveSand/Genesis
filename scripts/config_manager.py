@@ -30,19 +30,64 @@ if TYPE_CHECKING:
 CONFIG_FILE_NAME = "config.json"
 EXTERNAL_FOLDER_FILE = "external_folder.json"
 
+# 文件排序字段与方向 (目录内容接口与设置校验共用)
+SORT_BY_VALUES = ("name", "add_time", "file_size")
+SORT_ORDER_VALUES = ("asc", "desc")
+
 DEFAULT_CONFIG: dict[str, Any] = {
-    # 以下配置会随客户端更改动态修改
-    "EnableThumbnail": True,  # 启用预览图预览（开启以后会同步开启预览图生成）
-    "ThumbnailShortSideSize": 512,  # 缩略图的短边像素长度（最低64，最高1024）
-    "NewlyAddedImageLevel": 1,  # 新增图片的默认分级
-    "GridCellSize": 240,  # 网格单元大小（控制图片显示的大小。最低64，最高1024）
-    "AutoRefresh": True,  # 前端自动刷新
-    "ShowLevel": [0,1,2,3,4], # 想要看见的图片等级
-    "SafeBrowsingMode": False,  # 安全浏览模式（只显示G级别的图像）
+    # ---- 以下配置会随客户端更改动态修改 ----
+    # 启用预览图预览（开启以后会同步开启预览图生成）
+    "EnableThumbnail": True,
+    # 缩略图的短边像素长度（范围: 64-1024）
+    "ThumbnailShortSideSize": 512,
+    # 新增图片的默认分级
+    "NewlyAddedImageLevel": 1,
+    # 网格单元大小（控制图片显示的大小。px, 范围: 64-1024）
+    "GridCellSize": 240,
+    # 前端自动刷新
+    "AutoRefresh": True,
+    # 想要看见的图片等级
+    "ShowLevel": [0,1,2,3,4],
+    # 安全浏览模式（只显示G级别的图像）
+    "SafeBrowsingMode": False,
     # 开始模糊的等级。-1=None（不模糊）；0=G；1=PG-13；2=R；3=X；4=XXX
     "BlurLevel": 2,
-    # 数据库写空闲多少分钟后自动执行 WAL checkpoint（0 = 关闭）。重启程序生效
-    "DatabaseIdleCheckpointMinutes": 10,
+    # 目录内容排序: 名称 / 添加时间 / 文件大小, 正序 asc / 反序 desc
+    "SortBy": "name",
+    "SortOrder": "asc",
+    # 文件夹是否始终排在文件之前 (关闭后文件排在文件夹之前)
+    "FoldersFirst": True,
+
+    # ---- 外部服务 ----
+    # Civitai API-KEY; 仅存储于本地配置文件, 通过 API 返回前端时应使用掩码
+    "CivitaiApiKey": "",
+    # Civitai 站点: civitai.com (仅 SFW) / civitai.red (无限制)
+    "CivitaiSiteDomain": "civitai.com",
+    # 代理 (仅第三方网络请求使用; 本程序内部 API 不走代理)
+    "ProxyEnabled": False,
+    # 代理模式。目前支持 http / socks5
+    "ProxyType": "http",
+    "ProxyHost": "",
+    # 代理服务器端口。0 = 未设置; 有效范围: 1-65535
+    "ProxyPort": 0,
+    "ProxyUsername": "",
+    "ProxyPassword": "",
+
+    # ---- Civitai 下载 ----
+    # 同时下载的文件数
+    "DownloadMaxConcurrent": 4,
+    # 单个文件的最大连接数 (Range 分片)
+    "DownloadMaxConnections": 2,
+    # 最大重试数 (0 = 无限制)
+    "DownloadMaxRetries": 16,
+    # 重试间隔 (秒, 5-60)
+    "DownloadRetryInterval": 10,
+    # 每个下载请求间隔 (秒, 范围: 0-60)
+    "DownloadInterval": 2,
+
+    # ---- 以下配置不会随客户端更改动态修改 ----
+    # 数据库写空闲多少分钟后自动执行 WAL checkpoint（0 = 关闭）
+    "DatabaseIdleCheckpointMinutes": 30,
 }
 
 

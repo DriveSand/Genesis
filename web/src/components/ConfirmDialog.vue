@@ -46,6 +46,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--text-dim);
   line-height: 1.6;
   white-space: pre-wrap;
+  /* 长文件名/路径等连续文本强制换行, 避免撑出对话框 */
+  overflow-wrap: anywhere;
 }
 
 .footer {

@@ -6,8 +6,90 @@ export interface Settings {
   AutoRefresh: boolean
   ShowLevel: number[]
   SafeBrowsingMode: boolean
+  SortBy: 'name' | 'add_time' | 'file_size'
+  SortOrder: 'asc' | 'desc'
+  FoldersFirst: boolean
   BlurLevel: number
   DatabaseIdleCheckpointMinutes: number
+  // ---- 外部服务 / 代理 / 下载 ----
+  CivitaiApiKey: string
+  CivitaiSiteDomain: 'civitai.com' | 'civitai.red'
+  ProxyEnabled: boolean
+  ProxyType: 'http' | 'socks5'
+  ProxyHost: string
+  ProxyPort: number
+  ProxyUsername: string
+  ProxyPassword: string
+  DownloadMaxConcurrent: number
+  DownloadMaxConnections: number
+  DownloadMaxRetries: number
+  DownloadRetryInterval: number
+  DownloadInterval: number
+}
+
+export interface CivitaiCollection {
+  id: number
+  name: string
+  type: string
+  nsfw: boolean
+  itemCount: number | null
+  cover: string | null
+  description: string
+}
+
+export interface CivitaiItem {
+  id: number | null
+  name: string
+  originalName?: string | null
+  type: 'image' | 'video' | 'audio'
+  mime: string
+  width: number | null
+  height: number | null
+  nsfwLevel: number | string | null
+  rating: number
+}
+
+export type CivitaiFilePolicy = 'skip' | 'overwrite' | 'rename'
+export type CivitaiMetadataPolicy = 'overwrite' | 'keep' | 'merge'
+
+export interface CivitaiDownloadResult {
+  id: number | null
+  name: string
+  type: string
+  status: 'success' | 'skipped' | 'failed'
+  path: string | null
+  error: string
+}
+
+export interface CivitaiDownloadJob {
+  id: string
+  status: 'running' | 'cancelling' | 'done' | 'cancelled' | 'error'
+  collection_id: number
+  collection_name: string
+  target: string
+  file_policy: CivitaiFilePolicy
+  metadata_policy: CivitaiMetadataPolicy
+  media_types: string[]
+  ratings: number[]
+  total: number
+  completed: number
+  skipped: number
+  failed: number
+  downloaded_bytes: number
+  current: number
+  results: CivitaiDownloadResult[]
+  errors: CivitaiDownloadResult[]
+  skipped_items: CivitaiDownloadResult[]
+  error: string
+  started_at: number
+  finished_at: number | null
+}
+
+export interface ProxyTestStep {
+  name: string
+  ok: boolean
+  message: string
+  ms: number
 }
 
 export interface FolderEntry {
@@ -132,6 +214,18 @@ export interface AdvancedQuery {
 
 export const RATING_NAMES = ['G', 'PG-13', 'R', 'X', 'XXX'] as const
 
+// 目录内容排序 (文件夹始终排在文件之前)
+export const SORT_FIELDS = [
+  { value: 'name', label: '名称' },
+  { value: 'add_time', label: '添加时间' },
+  { value: 'file_size', label: '文件大小' },
+] as const
+
+export const SORT_ORDERS = [
+  { value: 'asc', label: '正序' },
+  { value: 'desc', label: '反序' },
+] as const
+
 // 开始模糊的等级: -1 表示不模糊任何等级 (None)
 export const BLUR_LEVELS = [
   { value: -1, label: 'None' },
@@ -159,6 +253,6 @@ export const SCHEDULERS = [
   'Simple', 'Karras', 'Normal', 'Exponential', 'SGM Uniform',
   'DDIM Uniform', 'Beta', 'KL Optimal', 'Linear Quadratic',
 ]
-export const TOOLS = ['ComfyUI', 'A1111 WebUI', 'InvokeAI', 'NovelAI', 'Fooocus', 'SD.Next']
+export const TOOLS = ['ComfyUI', 'A1111 WebUI', 'Civitai', 'InvokeAI', 'NovelAI', 'Fooocus', 'SD.Next']
 export const FILE_TYPES = ['JPEG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'MP4', 'WEBM']
 export const MODEL_KINDS = ['Checkpoint', 'LoRA', 'LyCORIS', 'Embedding', 'VAE'] as const

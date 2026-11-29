@@ -31,8 +31,24 @@ const DEFAULT_SETTINGS: Settings = {
   AutoRefresh: true,
   ShowLevel: [0, 1, 2, 3, 4],
   SafeBrowsingMode: false,
+  SortBy: 'name',
+  SortOrder: 'asc',
+  FoldersFirst: true,
   BlurLevel: 2,
   DatabaseIdleCheckpointMinutes: 10,
+  CivitaiApiKey: '',
+  CivitaiSiteDomain: 'civitai.com',
+  ProxyEnabled: false,
+  ProxyType: 'http',
+  ProxyHost: '',
+  ProxyPort: 0,
+  ProxyUsername: '',
+  ProxyPassword: '',
+  DownloadMaxConcurrent: 2,
+  DownloadMaxConnections: 2,
+  DownloadMaxRetries: 16,
+  DownloadRetryInterval: 10,
+  DownloadInterval: 2,
 }
 
 type SearchParams =
@@ -65,6 +81,7 @@ export const store = reactive({
   searchPanelOpen: false,
   settingsOpen: false,
   uploadOpen: false,
+  civitaiOpen: false,
   viewerOpen: false,
   viewerIndex: 0,
   viewerLoading: false,
@@ -76,7 +93,14 @@ export const store = reactive({
   moveOpen: false,
   moveMode: 'move' as 'move' | 'copy',
   moveTargets: [] as ContextTarget[],
+  // 选择状态: 选中项按 "类型\0路径\0名称" 记录, 仅作用于当前列表
+  selecting: false,
+  selected: new Set<string>(),
+  bulkEditOpen: false,
   toasts: [] as ToastItem[],
+  // 与后端的 SSE 连接状态: 断开提醒持续到重连成功
+  connectionLost: false,
+  connectionRestored: false,
   context: { open: false, x: 0, y: 0, target: null as ContextTarget | null },
   confirm: { open: false, title: '', message: '', danger: false },
   prompt: { open: false, title: '', label: '', value: '' },
@@ -94,6 +118,12 @@ let scanner: EventSource | null = null
 let refreshTimer: number | undefined
 let lastSearch: SearchParams | null = null
 let lastBasicText = ''
+let clientEvents: EventSource | null = null
+let clientReconnectTimer: number | undefined
+let connectionRestoreTimer: number | undefined
+let clientEverConnected = false
+let clientEventsEnabled = false
+let loadedFrontendVersion = ''
 
 // ---------------------------------------------------------------------- #
 // 展示与过滤
@@ -153,6 +183,94 @@ export const visibleFiles = computed<SearchFile[]>(() => {
 
 export const visibleFolders = computed<FolderEntry[]>(() =>
   store.inSearch ? [] : store.folders,
+)
+
+// ---------------------------------------------------------------------- #
+// 选择状态
+// ---------------------------------------------------------------------- #
+
+export function fileSelectionKey(file: { path: string; name: string }): string {
+  return `file\u0000${file.path}\u0000${file.name}`
+}
+
+export function folderSelectionKey(folder: { path: string; name: string }): string {
+  return `folder\u0000${folder.path}\u0000${folder.name}`
+}
+
+export function isFileSelected(file: { path: string; name: string }): boolean {
+  return store.selected.has(fileSelectionKey(file))
+}
+
+export function isFolderSelected(folder: { path: string; name: string }): boolean {
+  return store.selected.has(folderSelectionKey(folder))
+}
+
+function targetSelectionKey(target: ContextTarget): string {
+  return target.kind === 'file'
+    ? fileSelectionKey(target)
+    : folderSelectionKey(target)
+}
+
+export function enterSelectionMode(target?: ContextTarget): void {
+  store.selected = target ? new Set([targetSelectionKey(target)]) : new Set()
+  store.selecting = true
+}
+
+export function exitSelectionMode(): void {
+  store.selecting = false
+  store.selected = new Set()
+}
+
+function toggleSelectionKey(key: string): void {
+  const next = new Set(store.selected)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  store.selected = next
+  store.selecting = true
+}
+
+export function toggleFileSelection(file: { path: string; name: string }): void {
+  toggleSelectionKey(fileSelectionKey(file))
+}
+
+export function toggleFolderSelection(folder: { path: string; name: string }): void {
+  toggleSelectionKey(folderSelectionKey(folder))
+}
+
+/** 框选: 直接用给定 key 集合替换当前选择。 */
+export function setSelection(keys: Iterable<string>): void {
+  store.selected = new Set(keys)
+}
+
+export function clearSelection(): void {
+  store.selected = new Set()
+}
+
+export const selectedFileEntries = computed<SearchFile[]>(() =>
+  visibleFiles.value.filter((file) => store.selected.has(fileSelectionKey(file))),
+)
+
+export const selectedFolderEntries = computed<FolderEntry[]>(() =>
+  visibleFolders.value.filter((folder) =>
+    store.selected.has(folderSelectionKey(folder))),
+)
+
+export const selectedTargets = computed<ContextTarget[]>(() => [
+  ...selectedFolderEntries.value.map((folder) => ({
+    kind: 'folder' as const,
+    name: folder.name,
+    path: folder.path,
+  })),
+  ...selectedFileEntries.value.map((file) => ({
+    kind: 'file' as const,
+    name: file.name,
+    path: file.path,
+    sha256: file.sha256,
+  })),
+])
+
+export const selectionCount = computed<number>(
+  () => selectedFolderEntries.value.length + selectedFileEntries.value.length,
 )
 
 /** 原地更新列表中已加载文件的字段。
@@ -382,6 +500,7 @@ async function pushSettings(): Promise<void> {
     const { settings } = await api.updateSettings(change)
     store.settings = { ...DEFAULT_SETTINGS, ...settings }
     syncScanner()
+    toast('设置已更新', 'success')
   } catch (err) {
     toastError(err, '保存设置失败')
     await loadSettings()
@@ -391,11 +510,104 @@ async function pushSettings(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------- #
+// 浏览器 SSE: 首次连接/重连成功时接收资源版本, 断开后每秒重连
+// ---------------------------------------------------------------------- #
+
+function scheduleClientReconnect(): void {
+  if (!clientEventsEnabled || clientReconnectTimer !== undefined) return
+  clientReconnectTimer = window.setTimeout(() => {
+    clientReconnectTimer = undefined
+    if (clientEventsEnabled) connectClientEvents()
+  }, 1000)
+}
+
+function handleClientResource(event: MessageEvent): void {
+  try {
+    const data = JSON.parse(event.data)
+    const version = typeof data.frontend_version === 'string'
+      ? data.frontend_version : ''
+    if (!loadedFrontendVersion) {
+      loadedFrontendVersion = version
+      return
+    }
+    if (version && version !== loadedFrontendVersion) {
+      loadedFrontendVersion = version
+      window.location.reload()
+    }
+  } catch {
+    // 忽略异常事件数据
+  }
+}
+
+function connectClientEvents(): void {
+  if (!clientEventsEnabled || clientEvents !== null) return
+  const source = new EventSource('/api/v1/client/events')
+  clientEvents = source
+  source.onopen = () => {
+    const reconnected = store.connectionLost
+    store.connectionLost = false
+    clientEverConnected = true
+    if (reconnected) {
+      store.connectionRestored = true
+      if (connectionRestoreTimer !== undefined) {
+        window.clearTimeout(connectionRestoreTimer)
+      }
+      connectionRestoreTimer = window.setTimeout(() => {
+        store.connectionRestored = false
+        connectionRestoreTimer = undefined
+      }, 4000)
+    }
+  }
+  source.addEventListener('resource', (event) => {
+    handleClientResource(event as MessageEvent)
+  })
+  source.onerror = () => {
+    if (clientEvents === source) {
+      source.close()
+      clientEvents = null
+    }
+    if (!clientEventsEnabled) return
+    if (clientEverConnected) store.connectionLost = true
+    scheduleClientReconnect()
+  }
+}
+
+export function startClientEvents(): void {
+  if (clientEventsEnabled) return
+  clientEventsEnabled = true
+  if (clientEvents !== null || clientReconnectTimer !== undefined) return
+  connectClientEvents()
+}
+
+export function stopClientEvents(): void {
+  clientEventsEnabled = false
+  if (clientReconnectTimer !== undefined) {
+    window.clearTimeout(clientReconnectTimer)
+    clientReconnectTimer = undefined
+  }
+  if (connectionRestoreTimer !== undefined) {
+    window.clearTimeout(connectionRestoreTimer)
+    connectionRestoreTimer = undefined
+  }
+  if (clientEvents !== null) {
+    clientEvents.close()
+    clientEvents = null
+  }
+  store.connectionLost = false
+  store.connectionRestored = false
+}
+
 export function applySettings(change: Partial<Settings>): void {
   store.settings = { ...store.settings, ...change }
   pendingSettings = { ...pendingSettings, ...change }
   if ('AutoRefresh' in change) syncScanner()
   scheduleSettingsPush()
+  // 排序/分组参数随目录请求发送, 修改后立即重读当前目录
+  if (('SortBy' in change || 'SortOrder' in change
+       || 'FoldersFirst' in change) && !store.inSearch) {
+    void loadContents(store.path, false)
+  }
 }
 
 // ---------------------------------------------------------------------- #
@@ -428,7 +640,12 @@ export async function loadContents(path: string, append = false): Promise<void> 
   }
   const seq = append ? loadSeq : ++loadSeq
   try {
-    const data = await api.contents(path, gridQuantity(), append ? store.cursor : '')
+    const data = await api.contents(path, gridQuantity(), {
+      cursor: append ? store.cursor : '',
+      sortBy: store.settings.SortBy,
+      sortOrder: store.settings.SortOrder,
+      foldersFirst: store.settings.FoldersFirst,
+    })
     if (seq !== loadSeq) return
     if (!append) {
       store.folders = data.folders
@@ -809,15 +1026,38 @@ export async function afterMetadataSaved(
   if (store.viewerOpen) await loadViewerDetails(true)
 }
 
-export async function reparseMetadata(file: { path: string; name: string }): Promise<void> {
-  const ok = await askConfirm(
+type ReparseMode = 'incremental' | 'overwrite'
+
+/** 选择元数据更新方式; 覆盖更新需要二次确认。取消返回 null。 */
+async function chooseReparseMode(): Promise<ReparseMode | null> {
+  const mode = await askChoice(
     '重新读取元数据',
-    '此操作会重新解析文件元数据，并覆盖数据库中现有的提示词、生成参数与模型信息。确定继续吗？',
-    { danger: true },
+    '请选择更新方式：\n'
+    + '增量更新：仅补全缺失字段，追加缺失模型\n'
+    + '覆盖更新：覆盖现有元数据与模型',
+    [
+      { label: '增量更新',value: 'incremental' },
+      { label: '覆盖更新', value: 'overwrite' },
+    ],
   )
-  if (!ok) return
+  if (!mode) return null
+  if (mode === 'overwrite') {
+    const ok = await askConfirm(
+      '警告：覆盖更新',
+      '覆盖更新会替换数据库中现有的提示词、生成参数与模型信息，'
+      + '且无法撤销。确定继续吗？',
+      { danger: true },
+    )
+    if (!ok) return null
+  }
+  return mode as ReparseMode
+}
+
+export async function reparseMetadata(file: { path: string; name: string }): Promise<void> {
+  const mode = await chooseReparseMode()
+  if (!mode) return
   try {
-    const result = await api.reparseMetadata(imagePathOf(file))
+    const result = await api.reparseMetadata(imagePathOf(file), mode)
     // 重新读取会刷新分辨率/文件大小: 只更新列表中对应条目, 不重读整个目录
     try {
       const meta = await api.metadata(imagePathOf(file))
@@ -853,16 +1093,11 @@ export async function reparseFolderMetadata(
   )
   if (!scope) return
   const recursive = scope === 'recursive'
-  const ok = await askConfirm(
-    '确认操作',
-    `将重新读取“${folder.name}”${recursive ? '及其所有子目录' : ''}内的图片元数据，`
-    + '并覆盖数据库中现有的提示词、生成参数与模型信息。确定继续吗？',
-    { danger: true },
-  )
-  if (!ok) return
+  const mode = await chooseReparseMode()
+  if (!mode) return
   toast('正在重新读取元数据…')
   try {
-    const result = await api.reparseFolderMetadata(folderPath, recursive)
+    const result = await api.reparseFolderMetadata(folderPath, recursive, mode)
     if (result.failed) {
       toast(`已重新读取 ${result.updated} 个文件，${result.failed} 个失败`,
             'info')
@@ -879,6 +1114,103 @@ export async function reparseFolderMetadata(
 }
 
 // ---------------------------------------------------------------------- #
+// 选择状态下的批量操作
+// ---------------------------------------------------------------------- #
+
+/** 逐个重新读取所选文件的元数据 (选择状态保留)。 */
+export async function reparseSelectedMetadata(): Promise<void> {
+  const files = selectedFileEntries.value
+  if (!files.length) return
+  const mode = await chooseReparseMode()
+  if (!mode) return
+  toast(`正在重新读取 ${files.length} 个文件的元数据…`)
+  let updated = 0
+  let failed = 0
+  for (const file of files) {
+    try {
+      await api.reparseMetadata(imagePathOf(file), mode)
+      updated += 1
+    } catch {
+      failed += 1
+    }
+  }
+  if (failed) {
+    toast(`已重新读取 ${updated} 个文件，${failed} 个失败`, 'info')
+  } else {
+    toast(`已重新读取 ${updated} 个文件的元数据`, 'success')
+  }
+  if (store.viewerOpen) await loadViewerDetails(true)
+}
+
+/** 为所选文件的去重 SHA256 提交缩略图重新生成。 */
+export async function regenerateSelectedThumbnails(): Promise<void> {
+  const shas = [...new Set(selectedFileEntries.value
+    .map((file) => file.sha256)
+    .filter(Boolean))]
+  if (!shas.length) {
+    toast('所选项目中没有可重新生成缩略图的文件', 'info')
+    return
+  }
+  let submitted = 0
+  for (const sha of shas) {
+    try {
+      const result = await api.regenerateThumbnail(sha)
+      if (result.submitted) submitted += 1
+    } catch {
+      // 单个文件失败不影响其余文件
+    }
+  }
+  window.setTimeout(() => {
+    store.viewerBust = Date.now()
+  }, 800)
+  toast(`已提交 ${submitted} 张缩略图重新生成`, 'info')
+}
+
+export function openBulkEditor(): void {
+  if (!selectedFileEntries.value.length) {
+    toast('请先选择图片', 'info')
+    return
+  }
+  store.bulkEditOpen = true
+}
+
+export function closeBulkEditor(): void {
+  store.bulkEditOpen = false
+}
+
+/** 统一修改所选文件的工具与分级; 返回是否成功提交。 */
+export async function applyBulkEdit(
+  change: { tool?: string; rating?: number },
+): Promise<boolean> {
+  const files = selectedFileEntries.value
+  if (!files.length) return false
+  if (change.tool === undefined && change.rating === undefined) {
+    toast('没有需要修改的内容', 'info')
+    return false
+  }
+  try {
+    const result = await api.bulkUpdateMetadata(
+      files.map((file) => ({ name: file.name, path: file.path })), change)
+    if (typeof change.rating === 'number') {
+      for (const file of files) {
+        patchListingFile(file, { rating: change.rating })
+      }
+    }
+    if (result.failed) {
+      toast(`已修改 ${result.updated} 个文件，${result.failed} 个失败`, 'info')
+    } else {
+      toast(`已修改 ${result.updated} 个文件`, 'success')
+    }
+    store.bulkEditOpen = false
+    if (store.viewerOpen) await loadViewerDetails(true)
+    return true
+  } catch (err) {
+    toastError(err, '修改失败')
+    return false
+  }
+}
+
+// ---------------------------------------------------------------------- #
 // 独立查看页 (/view?image=...): 新标签页直接展示图片查看界面
 // ---------------------------------------------------------------------- #
 
@@ -890,7 +1222,11 @@ export async function initStandalone(imagePath: string): Promise<void> {
   try {
     const { settings } = await api.getSettings()
     store.settings = { ...DEFAULT_SETTINGS, ...settings }
-    const data = await api.contents(parent, 500)
+    const data = await api.contents(parent, 500, {
+      sortBy: store.settings.SortBy,
+      sortOrder: store.settings.SortOrder,
+      foldersFirst: store.settings.FoldersFirst,
+    })
     store.path = parent
     store.currentUuid = data.uuid
     store.currentName = parent === '/' ? '根'
@@ -924,8 +1260,8 @@ export function openContext(event: MouseEvent, target: ContextTarget): void {
   event.preventDefault()
   store.context = {
     open: true,
-    x: Math.min(event.clientX, window.innerWidth - 220),
-    y: Math.min(event.clientY, window.innerHeight - 220),
+    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 320)),
     target,
   }
 }
@@ -934,8 +1270,8 @@ export function openBackgroundContext(event: MouseEvent): void {
   event.preventDefault()
   store.context = {
     open: true,
-    x: Math.min(event.clientX, window.innerWidth - 220),
-    y: Math.min(event.clientY, window.innerHeight - 220),
+    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 280)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 320)),
     target: null,
   }
 }
@@ -964,6 +1300,7 @@ export async function deleteTargets(targets: ContextTarget[]): Promise<void> {
       toast(`已删除 ${results.length} 个项目`, 'success')
     }
     await refresh()
+    exitSelectionMode()
   } catch (err) {
     toastError(err, '删除失败', { target: targets[0]?.path })
   }
@@ -1029,6 +1366,7 @@ export async function moveTo(targetPath: string): Promise<void> {
     }
     store.moveOpen = false
     await refresh()
+    exitSelectionMode()
   } catch (err) {
     toastError(err, '移动失败', {
       source: items.map((item) => item.path),
@@ -1059,6 +1397,7 @@ export async function copyTo(targetPath: string): Promise<void> {
     }
     store.moveOpen = false
     await refresh()
+    exitSelectionMode()
   } catch (err) {
     toastError(err, '复制失败', { target: targetPath })
   }

@@ -11,6 +11,7 @@ class FolderPath:
     DATABASE_BACKUP_FOLDER = DATABASE_FOLDER / "db_backup"
     CACHE_FOLDER = DATA_FOLDER / "cache"
     UPLOAD_FOLDER = CACHE_FOLDER / "upload"
+    DOWNLOAD_FOLDER = CACHE_FOLDER / "download"
     IMAGE_CACHE_FOLDER = CACHE_FOLDER / "image"
     VIDEO_CACHE_FOLDER = CACHE_FOLDER / "video"
 
@@ -22,5 +23,6 @@ class FolderPath:
         self.DATABASE_BACKUP_FOLDER.mkdir(parents=True, exist_ok=True)
         self.CACHE_FOLDER.mkdir(parents=True, exist_ok=True)
         self.UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+        self.DOWNLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
         self.IMAGE_CACHE_FOLDER.mkdir(parents=True, exist_ok=True)
         self.VIDEO_CACHE_FOLDER.mkdir(parents=True, exist_ok=True)

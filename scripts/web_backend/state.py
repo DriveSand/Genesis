@@ -21,6 +21,10 @@ class AppState:
     #   "files": {token: {"name","mime","sha256","size","chunks","finalizing"}}}
     uploads: dict[str, dict[str, Any]] = field(default_factory=dict)
     upload_lock: threading.Lock = field(default_factory=threading.Lock)
+    # Civitai 收藏集下载任务注册表 (由 create_app 注入)
+    civitai_downloads: Any = None
+    # 浏览器标签页 SSE: 启动时若已有标签页连接, 不再自动打开新标签页
+    client_seen: threading.Event = field(default_factory=threading.Event)
     # 服务开始优雅关闭时置位; SSE 等长连接据此主动结束, 避免被强制取消
     shutdown_event: threading.Event = field(default_factory=threading.Event)
 

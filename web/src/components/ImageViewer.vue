@@ -125,6 +125,20 @@ const modelRows = computed(() => {
   return rows
 })
 
+function modelHref(url: string | null | undefined): string {
+  let text = (url || '').trim()
+  if (!text) return ''
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(text)) text = `https://${text}`
+  try {
+    const parsed = new URL(text)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? parsed.href
+      : ''
+  } catch {
+    return ''
+  }
+}
+
 function download(): void {
   if (!file.value) return
   void downloadSingle({ kind: 'file', name: file.value.name, path: file.value.path })
@@ -371,10 +385,10 @@ onBeforeUnmount(() => {
 
     <aside class="info">
       <div class="actions">
-        <button class="btn small accent" @click="openEditor()">
+        <button v-if="!store.readOnly" class="btn small accent" @click="openEditor()">
           <Icon name="edit" class="icon" />编辑信息
         </button>
-        <button class="btn small" @click="reparse">
+        <button v-if="!store.readOnly" class="btn small" @click="reparse">
           <Icon name="refresh" class="icon" />重新读取元数据
         </button>
         <button class="btn small" @click="download">
@@ -429,7 +443,12 @@ onBeforeUnmount(() => {
           <div v-if="!modelRows.length" class="muted">—</div>
           <div v-for="(row, index) in modelRows" :key="index" class="model">
             <div class="model-top">
-              <span class="model-name">{{ row.name }}</span>
+              <a v-if="modelHref(row.url)" class="model-name model-link"
+                 :href="modelHref(row.url)"
+                 target="_blank" rel="noopener noreferrer"
+                 :title="`打开模型版本发布页：${row.name}`"
+                 @click.stop>{{ row.name }}</a>
+              <span v-else class="model-name">{{ row.name }}</span>
               <span class="model-tags">
                 <span v-if="row.weight !== undefined" class="weight">{{ row.weight }}</span>
                 <span class="kind">{{ row.kind }}</span>
@@ -758,6 +777,15 @@ onBeforeUnmount(() => {
   color: #f0f0f0;
 }
 
+.model-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.model-link:hover {
+  text-decoration: underline;
+}
+
 .model-tags {
   display: flex;
   align-items: center;
@@ -783,5 +811,6 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   font-size: 11px;
   color: var(--text-faint);
+  overflow-wrap: anywhere;
 }
 </style>

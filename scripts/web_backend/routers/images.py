@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
 from exceptions import InputDataError, PathNotFoundError
+from scripts.logger import log
 from scripts.sha256 import normalize_sha256
 from scripts.thumbnail_gen import PRIORITY_INTERACTIVE
 from scripts.web_backend.helpers import (
@@ -14,7 +15,10 @@ from scripts.web_backend.helpers import (
     locate_file,
     split_image_path,
 )
-from scripts.web_backend.schemas import MetadataUpdateRequest
+from scripts.web_backend.schemas import (
+    BulkMetadataUpdateRequest,
+    MetadataUpdateRequest,
+)
 
 router = APIRouter(prefix="/api/v1/images", tags=["images"])
 
@@ -93,25 +97,27 @@ def metadata(request: Request, image_path: str) -> dict:
 
 
 @router.post("/metadata/refresh")
-def refresh_metadata(request: Request, image_path: str) -> dict:
+def refresh_metadata(request: Request, image_path: str,
+                     mode: str = "overwrite") -> dict:
     """重新读取图片元数据并写回数据库 (右键菜单: 重新读取元数据) 。
 
     分辨率与文件大小总会刷新; 图中没有生成元数据时 has_metadata 为 false。
     """
     state = request.app.state.genesis
     parent, filename = split_image_path(image_path)
-    meta = state.fm.reparse_metadata(parent, filename)
+    meta = state.fm.reparse_metadata(parent, filename, mode)
     return {"ok": True, "has_metadata": bool(meta),
             "tool": str(meta.get("tool") or "")}
 
 
 @router.post("/metadata/refresh-folder")
 def refresh_folder_metadata(request: Request, folder_path: str,
-                            recursive: bool = False) -> dict:
+                            recursive: bool = False,
+                            mode: str = "overwrite") -> dict:
     """重新读取文件夹内全部图片的元数据 (递归与否由 recursive 决定)。"""
     state = request.app.state.genesis
     result = state.fm.reparse_folder_metadata(
-        gallery_full(folder_path), recursive=recursive)
+        gallery_full(folder_path), recursive=recursive, mode=mode)
     return {"ok": True, **result}
 
 
@@ -178,6 +184,40 @@ def update_metadata(request: Request, body: MetadataUpdateRequest) -> dict:
         state.db.update_file_models(loc["path_uuid"], loc["filename"],
                                     **model_updates)
     return {"ok": True}
+
+
+@router.post("/metadata/bulk-update")
+def bulk_update_metadata(request: Request,
+                         body: BulkMetadataUpdateRequest) -> dict:
+    """批量统一修改所选文件的工具与分级 (仅这两个字段)。
+
+    单个文件失败不影响其余文件; 返回成功/失败数量。
+    """
+    state = request.app.state.genesis
+    updates: dict = {}
+    if body.change.tool is not None:
+        updates["tool"] = str(body.change.tool)
+    if body.change.rating is not None:
+        rating = int(body.change.rating)
+        if rating not in _RATINGS:
+            raise InputDataError(f"Invalid rating: {rating}")
+        updates["rating"] = rating
+    if not updates:
+        raise InputDataError("No fields to update")
+
+    updated = 0
+    failed = 0
+    for target in body.targets:
+        try:
+            loc = locate_file(state, join_rel(target.path, target.name))
+            state.db.update_info(loc["info_id"], **updates)
+            updated += 1
+        except Exception as exc:  # noqa: BLE001 单个文件失败不影响其余文件
+            failed += 1
+            log.warning(
+                f"Bulk metadata update failed: "
+                f"{target.path}/{target.name} ({exc})")
+    return {"ok": True, "updated": updated, "failed": failed}
 
 
 @router.get("/thumbnail")

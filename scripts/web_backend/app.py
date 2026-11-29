@@ -1,15 +1,21 @@
 """FastAPI 应用组装: 路由注册、异常映射、前端静态文件服务。"""
+import asyncio
+import hashlib
+import json
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from folder_paths import FolderPath
+from scripts import civitai_api
+from scripts.civitai_download import CivitaiDownloadManager
 from scripts.database.engine import interactive_priority
 from scripts.logger import log
 from scripts.web_backend.errors import install_exception_handlers
 from scripts.web_backend.routers import (
+    civitai,
     directories,
     downloads,
     files,
@@ -45,6 +51,15 @@ class _DbPriorityMiddleware:
             await self.app(scope, receive, send)
 
 
+def _frontend_version() -> str:
+    """前端构建版本 (index.html 内容哈希); 无构建产物时为空字符串。"""
+    try:
+        data = (_DIST_FOLDER / "index.html").read_bytes()
+    except OSError:
+        return ""
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
 def _mount_frontend(app: FastAPI) -> None:
     """挂载已构建的前端 (web/dist); 文件不存在时返回 index.html (SPA) 。"""
     if not _DIST_FOLDER.is_dir():
@@ -76,11 +91,13 @@ def create_app(state: AppState) -> FastAPI:
     app = FastAPI(title="Genesis", version="1.0.0",
                   docs_url="/api/docs", redoc_url=None)
     app.state.genesis = state
+    civitai_api.configure(state.config)
+    state.civitai_downloads = CivitaiDownloadManager(state)
     app.add_middleware(_DbPriorityMiddleware)
     install_exception_handlers(app)
 
     for module in (images, directories, search, settings, files, uploads,
-                   downloads):
+                   downloads, civitai):
         app.include_router(module.router)
 
     @app.get("/api/v1/status", tags=["status"])
@@ -91,6 +108,34 @@ def create_app(state: AppState) -> FastAPI:
                 "read_only": bool(state.read_only),
                 "enable_thumbnail": bool(
                     state.config.get_config("EnableThumbnail"))}
+
+    @app.get("/api/v1/client/events", tags=["status"])
+    async def client_events(request: Request) -> StreamingResponse:
+        """浏览器标签页 SSE。
+
+        首次连接/重连成功时下发一次资源信息; 之后保持长连接不发送数据。
+        客户端断开后每秒重连; 程序启动时据此判断是否需要打开新标签页。
+        """
+        state.client_seen.set()
+
+        async def event_stream():
+            payload = json.dumps({
+                "frontend_version": _frontend_version(),
+                "program_version": state.program_version,
+            }, ensure_ascii=False)
+            yield f"event: resource\ndata: {payload}\n\n"
+            while not state.shutdown_event.is_set():
+                if await request.is_disconnected():
+                    break
+                await asyncio.sleep(0.5)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache",
+                     "Connection": "keep-alive",
+                     "X-Accel-Buffering": "no"},
+        )
 
     _mount_frontend(app)
     log.debug("FastAPI application created")

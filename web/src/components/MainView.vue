@@ -1,26 +1,43 @@
 <script setup lang="ts">
 import Icon from './Icon.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import { api, formatBytes, formatTime } from '../api'
 import {
+  clearSelection,
   concealFile,
-  deleteTargets,
-  downloadTargets,
+  exitSelectionMode,
+  fileSelectionKey,
+  folderSelectionKey,
   imagePathOf,
   isBlurred,
   isFileRevealed,
+  isFileSelected,
+  isFolderSelected,
   loadMore,
   navigate,
   openBackgroundContext,
   openContext,
   openEditor,
   openInNewTab,
-  openMoveDialog,
   openViewer,
   resetRevealedFiles,
   revealFile,
+  selectedFileEntries,
+  selectedFolderEntries,
+  selectionCount,
+  setSelection,
   store,
   toastError,
+  toggleFileSelection,
+  toggleFolderSelection,
   visibleFiles,
   visibleFolders,
   type ContextTarget,
@@ -30,17 +47,8 @@ import type { SearchFile } from '../types'
 
 const scrollEl = ref<HTMLElement | null>(null)
 const failedThumbs = ref(new Set<string>())
-const selected = ref(new Set<string>())
 
 const cell = computed(() => `${store.settings.GridCellSize}px`)
-
-function fileKey(file: SearchFile): string {
-  return `file\u0000${file.path}\u0000${file.name}`
-}
-
-function folderKey(folder: { path: string; name: string }): string {
-  return `folder\u0000${folder.path}\u0000${folder.name}`
-}
 
 function thumbSrc(file: SearchFile): string {
   if (failedThumbs.value.has(file.sha256)) {
@@ -77,8 +85,13 @@ function folderTarget(folder: { name: string; path: string }): ContextTarget {
 }
 
 function onFileClick(event: MouseEvent, file: SearchFile): void {
+  // 选择状态下点击只切换选中, 不打开查看器
+  if (store.selecting) {
+    toggleFileSelection(file)
+    return
+  }
   if (event.ctrlKey || event.metaKey) {
-    toggleSelection(fileKey(file))
+    toggleFileSelection(file)
     return
   }
   // 模糊图片同样允许进入查看器, 由查看器以模糊状态展示
@@ -86,56 +99,117 @@ function onFileClick(event: MouseEvent, file: SearchFile): void {
 }
 
 function onFolderClick(event: MouseEvent, folder: { name: string; path: string }): void {
-  if (event.ctrlKey || event.metaKey) {
-    toggleSelection(folderKey(folder))
+  if (store.selecting || event.ctrlKey || event.metaKey) {
+    toggleFolderSelection(folder)
     return
   }
   const base = folder.path === '/' ? '' : folder.path
   void navigate(`${base}/${folder.name}`)
 }
 
-function toggleSelection(key: string): void {
-  if (selected.value.has(key)) selected.value.delete(key)
-  else selected.value.add(key)
-  selected.value = new Set(selected.value)
-}
-
-function clearSelection(): void {
-  selected.value = new Set()
-}
-
 watch(
   () => [store.path, store.inSearch] as const,
   () => {
-    clearSelection()
     resetRevealedFiles()
     scrollEl.value?.scrollTo({ top: 0 })
+    if (store.selecting) exitSelectionMode()
   },
 )
 
-function isSelectedFile(file: SearchFile): boolean {
-  return selected.value.has(fileKey(file))
+// ---------------------------------------------------------------------- #
+// 空白处按住左键拖动框选
+// ---------------------------------------------------------------------- #
+
+const DRAG_START_DISTANCE = 4
+const marquee = reactive({ active: false, x1: 0, y1: 0, x2: 0, y2: 0 })
+
+let dragStart: {
+  x: number
+  y: number
+  additive: boolean
+  base: string[]
+} | null = null
+let dragMoved = false
+
+const marqueeBox = computed(() => {
+  const left = Math.min(marquee.x1, marquee.x2)
+  const top = Math.min(marquee.y1, marquee.y2)
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${Math.abs(marquee.x2 - marquee.x1)}px`,
+    height: `${Math.abs(marquee.y2 - marquee.y1)}px`,
+  }
+})
+
+function onStageMouseDown(event: MouseEvent): void {
+  if (!store.selecting || event.button !== 0) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.cell') || target?.closest('.view-bar')
+      || target?.closest('button, input, select, textarea')) {
+    return
+  }
+  // 阻止拖动时选中文本/图片
+  event.preventDefault()
+  dragStart = {
+    x: event.clientX,
+    y: event.clientY,
+    additive: event.ctrlKey || event.metaKey || event.shiftKey,
+    base: [...store.selected],
+  }
+  dragMoved = false
+  marquee.active = false
 }
 
-function isSelectedFolder(folder: { path: string; name: string }): boolean {
-  return selected.value.has(folderKey(folder))
+function updateMarqueeSelection(): void {
+  if (!dragStart) return
+  const left = Math.min(marquee.x1, marquee.x2)
+  const right = Math.max(marquee.x1, marquee.x2)
+  const top = Math.min(marquee.y1, marquee.y2)
+  const bottom = Math.max(marquee.y1, marquee.y2)
+  const keys = new Set(dragStart.additive ? dragStart.base : [])
+  scrollEl.value?.querySelectorAll<HTMLElement>('.grid .cell').forEach((cell) => {
+    const rect = cell.getBoundingClientRect()
+    if (rect.left < right && rect.right > left
+        && rect.top < bottom && rect.bottom > top) {
+      const key = cell.dataset.selectionKey
+      if (key) keys.add(key)
+    }
+  })
+  setSelection(keys)
 }
 
-const selectedFiles = computed<ContextTarget[]>(() =>
-  visibleFiles.value
-    .filter((f) => selected.value.has(fileKey(f)))
-    .map(fileTarget),
-)
+function onWindowMouseMove(event: MouseEvent): void {
+  if (!dragStart) return
+  const dx = event.clientX - dragStart.x
+  const dy = event.clientY - dragStart.y
+  if (!dragMoved && Math.hypot(dx, dy) < DRAG_START_DISTANCE) return
+  if (!dragMoved) {
+    dragMoved = true
+    marquee.active = true
+    marquee.x1 = dragStart.x
+    marquee.y1 = dragStart.y
+  }
+  const bounds = scrollEl.value?.getBoundingClientRect()
+  if (bounds) {
+    // 拖动超出主区域时把框选范围夹在浏览区内
+    marquee.x2 = Math.min(Math.max(event.clientX, bounds.left), bounds.right)
+    marquee.y2 = Math.min(Math.max(event.clientY, bounds.top), bounds.bottom)
+  } else {
+    marquee.x2 = event.clientX
+    marquee.y2 = event.clientY
+  }
+  updateMarqueeSelection()
+}
 
-const selectedFolders = computed<ContextTarget[]>(() =>
-  visibleFolders.value
-    .filter((f) => selected.value.has(folderKey(f)))
-    .map(folderTarget),
-)
-
-const selectionCount = computed(
-  () => selectedFiles.value.length + selectedFolders.value.length,
-)
+function onWindowMouseUp(): void {
+  if (!dragStart) return
+  // 空白处单击 (未拖动): 清空所选项目, 但保持选择状态
+  if (!dragMoved) clearSelection()
+  dragStart = null
+  dragMoved = false
+  marquee.active = false
+}
 
 // 距离底部多少像素时开始加载下一页
 const LOAD_MORE_MARGIN = 500
@@ -216,28 +290,21 @@ function onResize(): void {
 
 onMounted(() => {
   window.addEventListener('resize', onResize)
+  window.addEventListener('mousemove', onWindowMouseMove)
+  window.addEventListener('mouseup', onWindowMouseUp)
+  window.addEventListener('blur', onWindowMouseUp)
+  document.addEventListener('mouseleave', onWindowMouseUp)
   void fillViewport()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
+  window.removeEventListener('mousemove', onWindowMouseMove)
+  window.removeEventListener('mouseup', onWindowMouseUp)
+  window.removeEventListener('blur', onWindowMouseUp)
+  document.removeEventListener('mouseleave', onWindowMouseUp)
   if (resizeTimer) window.clearTimeout(resizeTimer)
 })
-
-function onSelectionDownload(): void {
-  void downloadTargets(selectedFiles.value, selectedFolders.value)
-  clearSelection()
-}
-
-function onSelectionMove(): void {
-  openMoveDialog([...selectedFiles.value, ...selectedFolders.value])
-  clearSelection()
-}
-
-async function onSelectionDelete(): Promise<void> {
-  await deleteTargets([...selectedFiles.value, ...selectedFolders.value])
-  clearSelection()
-}
 
 function ratingBadge(rating: number): string {
   return RATING_NAMES[rating] ?? String(rating)
@@ -246,22 +313,18 @@ function ratingBadge(rating: number): string {
 
 <template>
   <section ref="scrollEl" class="stage" :style="{ '--cell': cell }" @scroll="onScroll"
+           @mousedown="onStageMouseDown"
            @contextmenu.prevent="openBackgroundContext">
     <div class="view-bar">
       <div class="row">
-        <span v-if="store.inSearch" class="muted results-tip">
-          共找到 {{ visibleFiles.length }} 项{{ store.searchHasMore ? '（可继续加载）' : '' }}
+        <span v-if="store.selecting" class="selection-tip">
+          已选 {{ selectionCount }} 项（{{ selectedFolderEntries.length }} 个文件夹，{{ selectedFileEntries.length }} 个文件）
+        </span>
+        <span v-else-if="store.inSearch" class="muted results-tip">
+          当前已找到 {{ visibleFiles.length }} 项{{ store.searchHasMore ? '（可继续加载）' : '' }}
         </span>
       </div>
-      <transition name="fade">
-        <div v-if="selectionCount" class="selection-bar">
-          <span class="muted">已选 {{ selectionCount }} 项</span>
-          <button class="btn small" @click="onSelectionDownload">下载</button>
-          <button class="btn small" @click="onSelectionMove">移动</button>
-          <button class="btn small danger" @click="onSelectionDelete">删除</button>
-          <button class="btn ghost small" @click="clearSelection">取消</button>
-        </div>
-      </transition>
+      <span v-if="store.selecting" class="muted selection-hint">按住左键拖动可框选，点击空白处可清空选择</span>
     </div>
 
     <div v-if="store.loading && !store.folders.length && !visibleFiles.length"
@@ -269,25 +332,31 @@ function ratingBadge(rating: number): string {
 
     <template v-else>
       <!-- 文件夹与图片在同一网格中顺次排列, 不换行分组 -->
-      <div v-if="visibleFolders.length || visibleFiles.length" class="grid">
+      <div v-if="visibleFolders.length || visibleFiles.length" class="grid"
+           :class="{ 'files-first': !store.settings.FoldersFirst }">
         <div v-for="folder in visibleFolders" :key="`${folder.path}/${folder.name}`"
              class="cell folder"
-             :class="{ selected: isSelectedFolder(folder) }"
+             :class="{ selected: isFolderSelected(folder) }"
+             :data-selection-key="folderSelectionKey(folder)"
              @click="onFolderClick($event, folder)"
              @contextmenu.stop="openContext($event, folderTarget(folder))">
           <div class="folder-tile">
             <Icon name="folder" class="folder-glyph" />
             <span class="folder-count">文件夹</span>
+            <span v-if="store.selecting && isFolderSelected(folder)" class="select-mark">
+              <Icon name="selection" label="selected" />
+            </span>
           </div>
           <div class="name" :title="folder.name">{{ folder.name }}</div>
           <div class="sub">
-            <span>{{ folder.scanned_path ? '实时' : '离线' }}</span>
+            <span>{{ folder.scanned_path ? '在线' : '离线' }}</span>
             <span>{{ formatTime(folder.edit_time) }}</span>
           </div>
         </div>
 
-        <div v-for="file in visibleFiles" :key="fileKey(file)" class="cell"
-             :class="{ selected: isSelectedFile(file) }">
+        <div v-for="file in visibleFiles" :key="fileSelectionKey(file)" class="cell"
+             :class="{ selected: isFileSelected(file) }"
+             :data-selection-key="fileSelectionKey(file)">
           <div class="thumb" @click="onFileClick($event, file)"
                @contextmenu.stop="openContext($event, fileTarget(file))">
             <template v-if="locked(file)">
@@ -314,14 +383,19 @@ function ratingBadge(rating: number): string {
               </div>
             </template>
 
-            <div class="hover-actions" @click.stop>
-              <button class="icon-btn small" title="编辑信息" @click="openEditor(file)">
+            <div v-if="!store.selecting" class="hover-actions" @click.stop>
+              <button v-if="!store.readOnly" class="icon-btn small" title="编辑信息"
+                      @click="openEditor(file)">
                 <Icon name="edit" label="edit" />
               </button>
               <button class="icon-btn small" title="在新窗口查看" @click="openInNewTab(file)">
                 <Icon name="newtab-open" label="open" />
               </button>
             </div>
+
+            <span v-if="store.selecting && isFileSelected(file)" class="select-mark">
+              <Icon name="selection" label="selected" />
+            </span>
           </div>
           <div class="name" :title="file.name">{{ file.name }}</div>
           <div class="sub">
@@ -337,11 +411,15 @@ function ratingBadge(rating: number): string {
           ? '没有匹配的图片'
           : store.files.length
             ? '没有符合当前显示等级的图片'
-            : '此目录为空，拖入图片或点击上传' }}
+            : store.readOnly
+              ? '此目录为空'
+              : '此目录为空。要不…上传一些？' }}
       </div>
 
       <div v-if="store.loadingMore" class="load-more muted">加载更多…</div>
     </template>
+
+    <div v-if="marquee.active" class="marquee" :style="marqueeBox"></div>
   </section>
 </template>
 
@@ -368,14 +446,13 @@ function ratingBadge(rating: number): string {
   font-size: 12px;
 }
 
-.selection-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  font-size: 12px;
+.selection-tip {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.selection-hint {
+  font-size: 11px;
 }
 
 .grid {
@@ -386,6 +463,11 @@ function ratingBadge(rating: number): string {
   justify-content: start;
 }
 
+/* 关闭“文件夹始终位于最前”后, 文件排在文件夹之前 */
+.grid.files-first .cell.folder {
+  order: 1;
+}
+
 .cell {
   width: var(--cell);
   user-select: none;
@@ -394,8 +476,38 @@ function ratingBadge(rating: number): string {
 
 .cell.selected .thumb,
 .cell.selected .folder-tile {
-  outline: 1px solid var(--accent);
-  outline-offset: 0;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.select-mark {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: var(--accent);
+  border: 1px solid var(--accent-hover);
+  color: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.select-mark .app-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.marquee {
+  position: fixed;
+  z-index: 90;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  pointer-events: none;
 }
 
 .thumb {

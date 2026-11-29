@@ -4,6 +4,7 @@
 - manager.py:        FileManager 门面 (组装、启动/关闭、对外服务);
 - operations.py:     文件 CRUD 与入库/元数据解析;
 - upload.py:         上传流程 (临时文件、分块合并、移动入库);
+- download.py:       下载流程 (临时文件、目标目录、入库 / 元数据合并)
 - watchdog.py:       文件系统监控与事件同步;
 - mount_manager.py:  挂载点监控、离线检测与恢复;
 - startup.py:        启动对账;

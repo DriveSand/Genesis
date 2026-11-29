@@ -141,6 +141,17 @@ class MetadataUpdateRequest(BaseModel):
     change: MetadataChange
 
 
+class BulkMetadataChange(BaseModel):
+    """批量编辑只开放工具与分级两个字段。"""
+    tool: str | None = None
+    rating: int | None = None
+
+
+class BulkMetadataUpdateRequest(BaseModel):
+    targets: list[TargetRef] = Field(min_length=1)
+    change: BulkMetadataChange
+
+
 # ---------------------------------------------------------------------- #
 # 上传
 # ---------------------------------------------------------------------- #
@@ -171,6 +182,19 @@ class SettingsUpdateRequest(BaseModel):
     change: dict[str, Any] = Field(min_length=1)
 
 
+class CivitaiApiKeyRequest(BaseModel):
+    api_key: str = ""
+
+
+class ProxyTestRequest(BaseModel):
+    ProxyEnabled: bool = True
+    ProxyType: str = "http"
+    ProxyHost: str = ""
+    ProxyPort: int = 0
+    ProxyUsername: str = ""
+    ProxyPassword: str = ""
+
+
 # ---------------------------------------------------------------------- #
 # 下载
 # ---------------------------------------------------------------------- #
@@ -188,3 +212,19 @@ class DownloadFile(BaseModel):
 class DownloadBatchRequest(BaseModel):
     folders: list[DownloadFolder] = []
     files: list[DownloadFile] = []
+
+
+# ---------------------------------------------------------------------- #
+# Civitai 收藏集下载
+# ---------------------------------------------------------------------- #
+
+class CivitaiDownloadRequest(BaseModel):
+    collection_id: int = Field(ge=1)
+    collection_name: str = ""
+    target: str = "/"
+    file_policy: Literal["skip", "overwrite", "rename"] = "skip"
+    metadata_policy: Literal["overwrite", "keep", "merge"] = "merge"
+    media_types: list[Literal["image", "video", "audio"]] = Field(
+        default_factory=lambda: ["image", "video", "audio"], min_length=1)
+    ratings: list[Literal[0, 1, 2, 3, 4]] = Field(
+        default_factory=lambda: [0, 1, 2, 3, 4], min_length=1)

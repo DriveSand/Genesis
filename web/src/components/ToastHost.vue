@@ -4,6 +4,14 @@ import { store } from '../store'
 
 <template>
   <div class="toasts">
+    <transition name="toast">
+      <div v-if="store.connectionLost || store.connectionRestored"
+           class="toast" :class="store.connectionLost ? 'error' : 'success'">
+        {{ store.connectionLost
+          ? '与服务器连接断开，正在尝试重新连接…'
+          : '与服务器重新连接' }}
+      </div>
+    </transition>
     <transition-group name="toast">
       <div v-for="item in store.toasts" :key="item.id" class="toast" :class="item.kind">
         {{ item.text }}

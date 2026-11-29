@@ -23,6 +23,18 @@ META_UPDATABLE_FIELDS = {
 # 元数据解析器可更新的 file 字段 (单个文件的尺寸/大小)
 META_FILE_FIELDS = {"width", "height", "file_size"}
 
+# 增量更新时视为"缺失"的字段值
+_MISSING_VALUES = (None, "", 0, 0.0)
+
+# 解析器 models 键 (复数) -> 数据库模型种类 (单数)
+_MODEL_META_KINDS = {
+    "checkpoints": "checkpoint",
+    "loras": "lora",
+    "embeddings": "embedding",
+    "vaes": "vae",
+    "upscales": "upscale",
+}
+
 
 class DbHelper:
     """以 FileManager 的数据库/锁/路径解析器为上下文的组合查询与写入。"""
@@ -156,6 +168,91 @@ class DbHelper:
                         dst_parent_uuid, name_new, physical)
 
     # ---- 元数据写回 ----
+    @staticmethod
+    def _model_identity(row: dict[str, Any], kind: str) -> tuple:
+        """增量合并用的模型身份: 忽略 URL, 仅按名称/版本(及 LoRA 类型)判重。"""
+        name = str(row.get("name") or "").strip()
+        version = str(row.get("version") or "").strip()
+        if kind == "lora":
+            try:
+                model_type = int(row.get("model_type", 0) or 0)
+            except (TypeError, ValueError):
+                model_type = 0
+            return (model_type, name, version)
+        return (name, version)
+
+    @staticmethod
+    def _normalized_model(row: dict[str, Any], kind: str) -> dict[str, Any]:
+        item: dict[str, Any] = {
+            "name": str(row.get("name") or "").strip(),
+            "version": str(row.get("version") or "").strip(),
+            "url": str(row.get("url") or "").strip(),
+        }
+        if kind == "lora":
+            try:
+                item["model_type"] = int(row.get("model_type", 0) or 0)
+            except (TypeError, ValueError):
+                item["model_type"] = 0
+            try:
+                item["weight"] = float(row.get("weight", 1.0) or 1.0)
+            except (TypeError, ValueError):
+                item["weight"] = 1.0
+        return item
+
+    def merge_metadata(self, path_uuid: str, filename: str, info_id: int,
+                       meta: dict[str, Any], physical: str) -> None:
+        """增量写入元数据: 只补全空字段, 并追加尚未记录的模型。"""
+        mgr = self._mgr
+        models = meta.get("models")
+        updates = {k: v for k, v in meta.items() if k in META_UPDATABLE_FIELDS}
+        file_updates = {k: v for k, v in meta.items() if k in META_FILE_FIELDS}
+        try:
+            with mgr.db_lock:
+                current = mgr.db.get_info(info_id) or {}
+                updates = {
+                    key: value for key, value in updates.items()
+                    if current.get(key) in _MISSING_VALUES
+                }
+                if updates:
+                    mgr.db.update_info(info_id, **updates)
+                if file_updates:
+                    mgr.db.update_file(path_uuid, filename, **file_updates)
+                if isinstance(models, dict):
+                    existing = mgr.db.get_file_models(path_uuid, filename)
+                    for meta_key, kind in _MODEL_META_KINDS.items():
+                        parsed = models.get(meta_key) or []
+                        if not isinstance(parsed, list) or not parsed:
+                            continue
+                        merged = [
+                            self._normalized_model(row, kind)
+                            for row in existing.get(kind, [])
+                        ]
+                        by_key = {self._model_identity(row, kind): row
+                                  for row in merged}
+                        added = False
+                        for row in parsed:
+                            if not isinstance(row, dict):
+                                continue
+                            item = self._normalized_model(row, kind)
+                            if not item["name"]:
+                                continue
+                            key = self._model_identity(item, kind)
+                            found = by_key.get(key)
+                            if found is not None:
+                                # 已有模型缺少 URL 时补全, 不重复添加
+                                if not found.get("url") and item.get("url"):
+                                    found["url"] = item["url"]
+                                    added = True
+                                continue
+                            by_key[key] = item
+                            merged.append(item)
+                            added = True
+                        if added:
+                            mgr.db.update_file_models(
+                                path_uuid, filename, **{kind + "s": merged})
+        except Exception as e:  # noqa: BLE001
+            log.warning(f"Failed to merge metadata: {physical} ({e})")
+
     def apply_metadata(self, path_uuid: str, filename: str, info_id: int,
                        meta: dict[str, Any], physical: str) -> None:
         """把解析结果写入数据库: info 字段 + 文件尺寸 + 模型绑定。"""

@@ -47,6 +47,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--text-dim);
   line-height: 1.6;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .footer {

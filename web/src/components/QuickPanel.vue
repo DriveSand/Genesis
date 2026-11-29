@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import RangeSlider from './RangeSlider.vue'
 import { applySettings, store } from '../store'
-import { BLUR_LEVELS, RATING_NAMES } from '../types'
+import {
+  BLUR_LEVELS,
+  RATING_NAMES,
+  SORT_FIELDS,
+  SORT_ORDERS,
+  type Settings,
+} from '../types'
 
 const panelEl = ref<HTMLElement | null>(null)
 
@@ -35,11 +42,25 @@ onMounted(() => {
 })
 onBeforeUnmount(() => window.removeEventListener('resize', reposition))
 
+function setGridSize(value: number): void {
+  if (!Number.isFinite(value)) return
+  const clamped = Math.min(1024, Math.max(64, Math.round(value)))
+  if (clamped === store.settings.GridCellSize) return
+  applySettings({ GridCellSize: clamped })
+}
+
 function setCellSize(event: Event): void {
-  const raw = Number((event.target as HTMLInputElement).value)
-  if (!Number.isFinite(raw)) return
-  const value = Math.min(1024, Math.max(64, Math.round(raw)))
-  applySettings({ GridCellSize: value })
+  setGridSize(Number((event.target as HTMLInputElement).value))
+}
+
+function setSortBy(value: Settings['SortBy']): void {
+  if (store.settings.SortBy === value) return
+  applySettings({ SortBy: value })
+}
+
+function setSortOrder(value: Settings['SortOrder']): void {
+  if (store.settings.SortOrder === value) return
+  applySettings({ SortOrder: value })
 }
 
 function toggleLevel(level: number): void {
@@ -64,9 +85,26 @@ function toggleSafeBrowsing(): void {
     <div class="quick-section">
       <label class="quick-label">网格单元大小</label>
       <div class="row">
+        <RangeSlider :model-value="store.settings.GridCellSize"
+                     :min="64" :max="1024" :step="1"
+                     @update:model-value="setGridSize" />
         <input class="field size-input" type="number" min="64" max="1024"
                :value="store.settings.GridCellSize" @change="setCellSize" />
         <span class="muted">px</span>
+      </div>
+    </div>
+
+    <div class="quick-section">
+      <label class="quick-label">排序方式</label>
+      <div class="chips">
+        <span v-for="field in SORT_FIELDS" :key="field.value" class="chip"
+              :class="{ active: store.settings.SortBy === field.value }"
+              @click="setSortBy(field.value)">{{ field.label }}</span>
+      </div>
+      <div class="chips sort-order-row">
+        <span v-for="order in SORT_ORDERS" :key="order.value" class="chip"
+              :class="{ active: store.settings.SortOrder === order.value }"
+              @click="setSortOrder(order.value)">{{ order.label }}</span>
       </div>
     </div>
 
@@ -137,13 +175,23 @@ function toggleSafeBrowsing(): void {
   justify-content: space-between;
 }
 
+.row .range-slider {
+  flex: 1;
+  min-width: 0;
+}
+
 .size-input {
-  width: 120px;
+  width: 88px;
+  flex: none;
 }
 
 .chips {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.sort-order-row {
+  margin-top: 6px;
 }
 </style>

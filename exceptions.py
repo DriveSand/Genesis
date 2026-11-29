@@ -133,6 +133,38 @@ class ConfigWriteError(ConfigError):
         super().__init__(42102, message)
 
 
+# 第三方服务异常
+class ExternalServiceError(APPBaseError):
+    """Civitai / CivArchive 请求失败。"""
+
+    def __init__(self, message: str):
+        super().__init__(50201, message)
+
+
+class CivitaiError(Exception):
+    """Civitai / CivArchive 网络请求失败 (供服务层捕获与转换)。"""
+
+
+class CivitaiHTTPError(CivitaiError):
+    """Civitai 返回了非 2xx HTTP 状态。"""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class CivitaiDownloadCancelled(Exception):
+    """下载任务被用户取消 (内部控制流)。"""
+
+
+class CivitaiRangeRejected(Exception):
+    """服务器拒绝 Range 分片请求, 需要回退单连接 (内部控制流)。"""
+
+
+class CivitaiPermanentDownloadError(Exception):
+    """不可重试的下载错误 (如 401/403/404)。"""
+
+
 # 数据库异常
 class DatabaseError(APPBaseError):
     """数据库模块异常基类"""

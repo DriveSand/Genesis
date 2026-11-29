@@ -40,8 +40,23 @@ if TYPE_CHECKING:
 TOOL_NAME = "ComfyUI"
 
 # ---- 节点类型 ----
-_KSAMPLER_TYPES = {"KSampler", "KSamplerAdvanced", "KSampler (Efficient)"}
-_SAVE_TYPES = {"SaveImage", "Image Save", "SDPromptSaver"}
+_KSAMPLER_TYPES = {
+    "KSampler",
+    "KSamplerAdvanced",
+    "KSampler (Efficient)",
+    "KSampler (Efficient) 💬ED",
+}
+_SAVE_TYPES = {
+    "SaveImage",
+    "Image Save",
+    "SDPromptSaver",
+    "Save Image 🔔ED",
+}
+# 参数来源加载器: 没有采样器节点时 (如仅做面部修复/放大的工作流) 由它提供
+# 提示词/采样参数/模型
+_LOADER_TYPES = {"Efficient Loader", "Efficient Loader 💬ED"}
+# rgthree 上下文节点: 可覆盖 seed/steps/cfg/sampler/scheduler
+_CONTEXT_TYPES = {"Context Big (rgthree)", "Context (rgthree)"}
 _CHECKPOINT_TYPES = {
     "CheckpointLoader",
     "CheckpointLoaderSimple",
@@ -79,8 +94,15 @@ def parse(raw: "RawMetadata") -> dict[str, Any]:
     """解析 ComfyUI 工作流, 返回结构化元数据 (含 models 四键)。"""
     prompt = _load_json(raw.text.get("prompt"))
     nodes: dict[str, Any] = prompt if _is_node_graph(prompt) else {}
+    return parse_nodes(nodes, raw)
+
+
+def parse_nodes(nodes: dict[str, Any],
+                raw: "RawMetadata") -> dict[str, Any]:
+    """解析已提取的 API 工作流节点图 (供其他容器格式复用)。"""
     saver = _first_saver_inputs(nodes)
     ksampler, starts = _pick_ksampler(nodes)
+    loader_id = _find_loader(nodes, starts)
     fallback = _a1111_fallback(raw)
 
     positive = negative = ""
@@ -91,6 +113,7 @@ def parse(raw: "RawMetadata") -> dict[str, Any]:
     sampler_from_infotext = False
     checkpoint: tuple[str, str] | None = None
     loras: list[dict[str, Any]] = []
+    embeddings: list[dict[str, Any]] = []
     upscales = _collect_upscales(nodes)
     extras: dict[str, Any] = {}
 
@@ -106,8 +129,47 @@ def parse(raw: "RawMetadata") -> dict[str, Any]:
         cfg = _as_float(_resolve_scalar(nodes, inputs.get("cfg")))
         sampler = _as_str(_resolve_scalar(nodes, inputs.get("sampler_name")))
         scheduler = _as_str(_resolve_scalar(nodes, inputs.get("scheduler")))
-        checkpoint, loras = _collect_model_chain(nodes, inputs.get("model"))
+        checkpoint, loras = _collect_model_chain(
+            nodes, inputs.get("model"), embeddings=embeddings)
         extras = _ksampler_extras(nodes, inputs)
+
+    # 1b) 无采样器 (或采样器缺少参数/模型, 如仅做面部修复+放大的工作流) 时,
+    #     从输出路径上的加载器 (Efficient Loader) 补齐
+    if loader_id is not None:
+        loader_inputs = nodes[loader_id].get("inputs") or {}
+        if not positive:
+            positive = _prompt_from(
+                nodes, loader_inputs.get("positive"), "positive") or ""
+        if not negative:
+            negative = _prompt_from(
+                nodes, loader_inputs.get("negative"), "negative") or ""
+        if seed is None:
+            seed = _as_int(_resolve_scalar(nodes, loader_inputs.get("seed")))
+        if steps is None:
+            steps = _as_int(_resolve_scalar(nodes, loader_inputs.get("steps")))
+        if cfg is None:
+            cfg = _as_float(_resolve_scalar(nodes, loader_inputs.get("cfg")))
+        if not sampler:
+            sampler = _as_str(
+                _resolve_scalar(nodes, loader_inputs.get("sampler_name")))
+        if not scheduler:
+            scheduler = _as_str(
+                _resolve_scalar(nodes, loader_inputs.get("scheduler")))
+        if checkpoint is None and not loras:
+            checkpoint, loras = _collect_model_chain(
+                nodes, [loader_id, 1], embeddings=embeddings)
+
+    # 1c) Context Big 覆盖值 (如 steps 由 Int Holder 提供)
+    if seed is None:
+        seed = _as_int(_context_param(nodes, "seed"))
+    if steps is None:
+        steps = _as_int(_context_param(nodes, "steps"))
+    if cfg is None:
+        cfg = _as_float(_context_param(nodes, "cfg"))
+    if not sampler:
+        sampler = _as_str(_context_param(nodes, "sampler_name"))
+    if not scheduler:
+        scheduler = _as_str(_context_param(nodes, "scheduler"))
 
     # 2) SDPromptSaver: 写图时显式配置的模型/VAE/提示词 (工作流缺失时补齐)
     if saver:
@@ -201,7 +263,7 @@ def parse(raw: "RawMetadata") -> dict[str, Any]:
             "checkpoints": ([_model(checkpoint[0], checkpoint[1])]
                             if checkpoint and checkpoint[0] else []),
             "loras": loras,
-            "embeddings": [],
+            "embeddings": embeddings,
             "vaes": ([_model(vae[0], vae[1])]
                      if vae and vae[0] else []),
             "upscales": upscales,
@@ -281,6 +343,51 @@ def _pick_ksampler(nodes: dict[str, Any]
     return (nodes.get(best[1]) if best else None), starts
 
 
+def _find_loader(nodes: dict[str, Any], starts: list[str]) -> str | None:
+    """从输出节点回溯最近的参数来源加载器 (Efficient Loader 等)。
+
+    用于没有采样器节点的工作流 (仅面部修复/放大), 或采样器把参数放在
+    上下文中、自身只保留少量字段的情况。找不到时退回全局扫描。
+    """
+    queue: deque[str] = deque(starts)
+    seen: set[str] = set(starts)
+    while queue:
+        nid = queue.popleft()
+        node = nodes.get(nid)
+        if not isinstance(node, dict):
+            continue
+        if node.get("class_type") in _LOADER_TYPES:
+            return nid
+        for value in (node.get("inputs") or {}).values():
+            linked = _link(value)
+            if linked is not None and linked in nodes and linked not in seen:
+                seen.add(linked)
+                queue.append(linked)
+    for nid, node in nodes.items():
+        if isinstance(node, dict) and node.get("class_type") in _LOADER_TYPES:
+            return nid
+    return None
+
+
+def _context_param(nodes: dict[str, Any], key: str) -> Any:
+    """读取 Context Big 节点显式覆盖的字段 (steps/seed/...)。
+
+    输入未连接 (值为 null) 的字段表示沿用基础上下文, 不在此处取值。
+    """
+    for node in nodes.values():
+        if not isinstance(node, dict):
+            continue
+        if node.get("class_type") not in _CONTEXT_TYPES:
+            continue
+        inputs = node.get("inputs") or {}
+        if inputs.get(key) is None:
+            continue
+        value = _resolve_scalar(nodes, inputs[key])
+        if value is not None:
+            return value
+    return None
+
+
 def _find_vae(nodes: dict[str, Any], starts: list[str]) -> tuple[str, str] | None:
     """沿输出路径查找 VAEDecode 连接的 VAELoader。"""
     queue: deque[str] = deque(starts)
@@ -321,6 +428,8 @@ def _resolve_scalar(nodes: dict[str, Any], value: Any) -> Any:
     inputs = target.get("inputs") or {}
     if "value" in inputs:
         return inputs["value"]
+    if "output_int" in inputs:
+        return inputs["output_int"]
     if "seed" in inputs and len(inputs) <= 2:
         return inputs["seed"]
     if "string" in inputs:
@@ -360,6 +469,12 @@ def _prompt_from(nodes: dict[str, Any], value: Any, side: str,
         return parser.extract_prompt(
             inputs, side, _NodeContext(nodes, seen, side))
 
+    if node_type == "ConditioningConcat":
+        # 直接拼接到 conditioning_to 末尾; 衔接处缺少逗号时补上
+        # (分段提示词常以换行结尾, 逗号需插在换行之前)
+        base = _prompt_from(nodes, inputs.get("conditioning_to"), side, seen)
+        extra = _prompt_from(nodes, inputs.get("conditioning_from"), side, seen)
+        return _concat_prompts(base, extra)
     if node_type == "ConditioningCombine":
         first = _prompt_from(nodes, inputs.get("conditioning_1"), side, seen)
         second = _prompt_from(nodes, inputs.get("conditioning_2"), side, seen)
@@ -397,6 +512,30 @@ def _join_prompts(parts: list[str | None], separator: str) -> str:
     return separator.join(part for part in parts if part and part.strip())
 
 
+# 已是完整断句的结尾字符: 拼接时不额外补逗号
+_SENTENCE_ENDINGS = (",", "，", ".", "。", ";", "；", "!", "！", "?", "？")
+
+
+def _concat_prompts(base: str | None, extra: str | None) -> str | None:
+    """ConditioningConcat 的文本还原。
+
+    两段文本直接相连 (各自可能带换行); 若前一段末尾不是标点, 在保留
+    尾随空白的前提下补一个逗号, 避免出现 "normal body\\nsolo" 这类
+    缺少分隔的拼接结果。
+    """
+    if not base:
+        return extra
+    if not extra:
+        return base
+    stripped = base.rstrip()
+    if not stripped.strip():
+        return base + extra
+    trailing = base[len(stripped):]
+    if not stripped.endswith(_SENTENCE_ENDINGS):
+        stripped += ","
+    return stripped + trailing + extra
+
+
 def _ksampler_extras(nodes: dict[str, Any],
                      inputs: dict[str, Any]) -> dict[str, Any]:
     """采集非标准采样参数 (KSamplerAdvanced 等), 供 note 保存。"""
@@ -415,10 +554,15 @@ def _ksampler_extras(nodes: dict[str, Any],
 # 模型
 # ---------------------------------------------------------------------- #
 
-def _collect_model_chain(nodes: dict[str, Any], value: Any,
-                         seen: set[str] | None = None
-                         ) -> tuple[tuple[str, str] | None, list[dict[str, Any]]]:
-    """沿 model 链接回溯, 返回 (checkpoint, loras)。"""
+def _collect_model_chain(
+        nodes: dict[str, Any], value: Any, seen: set[str] | None = None,
+        embeddings: list[dict[str, Any]] | None = None,
+) -> tuple[tuple[str, str] | None, list[dict[str, Any]]]:
+    """沿 model 链接回溯, 返回 (checkpoint, loras)。
+
+    embeddings 为共享收集器: 途经 Embedding Stacker 等节点时,
+    由节点模块通过 ctx.embedding() 追加。
+    """
     linked = _link(value)
     if linked is None or linked not in nodes:
         return None, []
@@ -441,13 +585,14 @@ def _collect_model_chain(nodes: dict[str, Any], value: Any,
                        inputs.get("strength_model",
                                   inputs.get("strength", 1.0)))]
         parent, parents = _collect_model_chain(
-            nodes, inputs.get("model"), seen)
+            nodes, inputs.get("model"), seen, embeddings)
         return parent, loras + parents
 
     parser = model_parser(node_type)
     if parser is not None:
         ckpt_name, loras, follow = parser.extract_model(
-            inputs, _NodeContext(nodes, seen), node_type)
+            inputs, _NodeContext(nodes, seen, embeddings=embeddings),
+            node_type)
         if isinstance(ckpt_name, tuple):
             # 模块直接透传 ctx.model() 的结果 (name, version)
             checkpoint = ckpt_name if ckpt_name and ckpt_name[0] else None
@@ -456,7 +601,8 @@ def _collect_model_chain(nodes: dict[str, Any], value: Any,
         else:
             checkpoint = None
         if follow is not None:
-            parent, parents = _collect_model_chain(nodes, follow, seen)
+            parent, parents = _collect_model_chain(
+                nodes, follow, seen, embeddings)
             checkpoint = checkpoint or parent
             loras += parents
         return checkpoint, loras
@@ -464,7 +610,8 @@ def _collect_model_chain(nodes: dict[str, Any], value: Any,
     # 未知桥接节点: 继续沿常见模型输入回溯
     for key in ("model", "base_model", "optional_model", "MODEL"):
         if key in inputs:
-            parent, parents = _collect_model_chain(nodes, inputs[key], seen)
+            parent, parents = _collect_model_chain(
+                nodes, inputs[key], seen, embeddings)
             if parent is not None:
                 return parent, parents
     return None, []
@@ -474,10 +621,12 @@ class _NodeContext:
     """提供给自定义节点模块的递归接口 (不暴露内部数据结构)。"""
 
     def __init__(self, nodes: dict[str, Any], seen: set[str],
-                 side: str = "positive") -> None:
+                 side: str = "positive",
+                 embeddings: list[dict[str, Any]] | None = None) -> None:
         self._nodes = nodes
         self._seen = seen
         self._side = side
+        self._embeddings = embeddings if embeddings is not None else []
 
     def prompt(self, value: Any, side: str | None = None) -> str | None:
         return _prompt_from(self._nodes, value, side or self._side, self._seen)
@@ -512,10 +661,26 @@ class _NodeContext:
 
     def model(self, value: Any
               ) -> tuple[tuple[str, str] | None, list[dict[str, Any]]]:
-        return _collect_model_chain(self._nodes, value, self._seen)
+        return _collect_model_chain(
+            self._nodes, value, self._seen, self._embeddings)
 
     def loras(self, value: Any) -> list[dict[str, Any]]:
-        return _collect_model_chain(self._nodes, value, self._seen)[1]
+        return _collect_model_chain(
+            self._nodes, value, self._seen, self._embeddings)[1]
+
+    def embedding(self, name: Any, weight: Any = 1.0) -> None:
+        """记录一个 Embedding (名称按最后一个下划线拆分 name/version)。"""
+        text = _as_str(name)
+        if not text or text.lower() == "none":
+            return
+        model_name, version = _split_model_name(text, last_underscore=True)
+        if not model_name:
+            return
+        key = (model_name, version)
+        if any((item.get("name"), item.get("version")) == key
+               for item in self._embeddings):
+            return
+        self._embeddings.append(_model(model_name, version))
 
     def upscale(self, value: Any) -> str | None:
         return _upscale_from(self._nodes, value, self._seen)

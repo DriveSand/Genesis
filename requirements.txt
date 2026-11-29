@@ -4,3 +4,5 @@ python-multipart>=0.0.9
 Pillow>=10.0
 watchdog>=4.0
 zipstream-ng>=1.8
+requests>=2.32
+PySocks>=1.7
