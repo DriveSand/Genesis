@@ -98,7 +98,7 @@ onMounted(() => {
              @click="toggle(folder)"
              @dblclick="enter(folder)">
           <Icon name="folder" class="folder-glyph" />
-          <span>{{ folder.name }}</span>
+          <span class="folder-name" :title="folder.name">{{ folder.name }}</span>
           <span class="spacer"></span>
         </div>
       </template>
@@ -163,6 +163,13 @@ onMounted(() => {
   cursor: pointer;
   border: 1px solid transparent;
   user-select: none;
+}
+
+.folder-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .folder-row:hover {

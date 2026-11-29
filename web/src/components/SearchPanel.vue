@@ -451,6 +451,7 @@ function search(): void {
 
 .rule-row .field {
   flex: 1;
+  min-width: 0;
 }
 
 .unit {

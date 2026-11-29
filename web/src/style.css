@@ -297,11 +297,27 @@ select.field {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   padding: 0 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   font-size: 13px;
   font-weight: 600;
+}
+
+/* 标题文本过长时省略, 避免把关闭按钮等控件顶出面板 */
+.panel-title > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-title > .icon-btn,
+.panel-title > .row {
+  flex: none;
 }
 
 .muted {

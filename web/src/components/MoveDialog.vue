@@ -23,7 +23,7 @@ const targetPath = computed(() => {
     : `${currentPath.value}/${selected.value}`
 })
 const confirmText = computed(() => selected.value
-  ? `${actionText.value}到${selected.value}`
+  ? `${actionText.value}到/${selected.value}`
   : `${actionText.value}到当前文件夹`)
 
 function close(): void {
@@ -63,8 +63,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="footer">
         <div class="spacer"></div>
         <button class="btn" :disabled="busy" @click="close">取消</button>
-        <button class="btn accent" :disabled="busy" @click="confirm">
-          {{ confirmText }}
+        <button class="btn accent confirm-btn" :disabled="busy" @click="confirm">
+          <span class="confirm-text" :title="confirmText">{{ confirmText }}</span>
         </button>
       </div>
     </div>
@@ -97,5 +97,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   padding: 10px 14px;
   border-top: 1px solid var(--border);
   background: var(--panel);
+}
+
+/* 目标文件夹名过长时省略, 避免按钮撑出面板 */
+.confirm-btn {
+  min-width: 0;
+  max-width: 70%;
+}
+
+.confirm-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

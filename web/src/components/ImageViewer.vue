@@ -811,5 +811,6 @@ onBeforeUnmount(() => {
   margin-top: 2px;
   font-size: 11px;
   color: var(--text-faint);
+  overflow-wrap: anywhere;
 }
 </style>

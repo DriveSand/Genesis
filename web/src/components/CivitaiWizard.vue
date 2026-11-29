@@ -667,6 +667,7 @@ onBeforeUnmount(() => {
   flex: none;
   padding: 8px 2px;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .choice-group {
@@ -685,6 +686,7 @@ onBeforeUnmount(() => {
   gap: 16px;
   padding: 8px 2px;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .progress-track {
@@ -784,6 +786,7 @@ onBeforeUnmount(() => {
   color: var(--text-dim);
   text-align: center;
   padding: 30px;
+  overflow-wrap: anywhere;
 }
 
 .empty-icon {
@@ -814,6 +817,14 @@ onBeforeUnmount(() => {
   padding: 10px 14px;
   border-top: 1px solid var(--border);
   background: var(--panel);
+}
+
+/* 下载来源/目标文字过长时省略, 避免挤压操作按钮 */
+.footer > .muted.small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .small {

@@ -321,7 +321,7 @@ function ratingBadge(rating: number): string {
           已选 {{ selectionCount }} 项（{{ selectedFolderEntries.length }} 个文件夹，{{ selectedFileEntries.length }} 个文件）
         </span>
         <span v-else-if="store.inSearch" class="muted results-tip">
-          共找到 {{ visibleFiles.length }} 项{{ store.searchHasMore ? '（可继续加载）' : '' }}
+          当前已找到 {{ visibleFiles.length }} 项{{ store.searchHasMore ? '（可继续加载）' : '' }}
         </span>
       </div>
       <span v-if="store.selecting" class="muted selection-hint">按住左键拖动可框选，点击空白处可清空选择</span>
@@ -349,7 +349,7 @@ function ratingBadge(rating: number): string {
           </div>
           <div class="name" :title="folder.name">{{ folder.name }}</div>
           <div class="sub">
-            <span>{{ folder.scanned_path ? '实时' : '离线' }}</span>
+            <span>{{ folder.scanned_path ? '在线' : '离线' }}</span>
             <span>{{ formatTime(folder.edit_time) }}</span>
           </div>
         </div>
@@ -413,7 +413,7 @@ function ratingBadge(rating: number): string {
             ? '没有符合当前显示等级的图片'
             : store.readOnly
               ? '此目录为空'
-              : '此目录为空，拖入图片或点击上传' }}
+              : '此目录为空。要不…上传一些？' }}
       </div>
 
       <div v-if="store.loadingMore" class="load-more muted">加载更多…</div>

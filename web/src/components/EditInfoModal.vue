@@ -155,6 +155,19 @@ function onKindChange(model: EditModel): void {
   }
 }
 
+type ClearableField = 'positive_prompt' | 'negative_prompt' | 'note'
+
+async function clearField(key: ClearableField, label: string): Promise<void> {
+  if (!form[key]) return
+  const ok = await askConfirm(
+    `清空${label}`,
+    `确定要清空${label}吗？清空后需点击“保存修改”才会写入数据库。`,
+    { danger: true },
+  )
+  if (!ok) return
+  form[key] = ''
+}
+
 function serialiseModels(rows: EditModel[]): Record<string, unknown[]> {
   const checkpoints = rows.filter((m) => m.kind === 'Checkpoint')
     .map((m) => ({ model_name: m.name, version: m.version, model_url: m.url || null }))
@@ -257,7 +270,7 @@ function emitClose(): void {
   <div class="overlay" @mousedown.self="emitClose">
     <div class="modal panel">
       <div class="panel-title">
-        <span>编辑信息 — {{ fileName }}</span>
+        <span :title="fileName">编辑信息 - {{ fileName }}</span>
         <button class="icon-btn" @click="emitClose">
           <Icon name="close" label="close" />
         </button>
@@ -268,10 +281,6 @@ function emitClose(): void {
       <div v-else class="body">
         <section class="top">
           <div class="row">
-            <div>
-              <span class="form-label">文件名</span>
-              <input class="field" :value="fileName" disabled />
-            </div>
             <div>
               <span class="form-label">分级</span>
               <select v-model.number="form.rating" class="field">
@@ -332,7 +341,9 @@ function emitClose(): void {
           <section class="col models">
             <div class="section-title">
               <span>模型</span>
-              <button class="btn ghost small" @click="addModel">＋ 添加模型</button>
+              <button class="btn ghost small" @click="addModel">
+                <Icon name="add" class="icon" />添加模型
+              </button>
             </div>
             <div v-if="!models.length" class="muted empty-models">尚未记录模型</div>
             <div v-for="(model, index) in models" :key="index" class="model-card">
@@ -359,7 +370,7 @@ function emitClose(): void {
                 </div>
                 <div v-if="model.kind === 'LoRA' || model.kind === 'LyCORIS'">
                   <span class="form-label">权重</span>
-                  <input v-model.number="model.weight" type="number" step="0.05" class="field" />
+                  <input v-model.number="model.weight" type="number" step="0.01" class="field" />
                 </div>
               </div>
             </div>
@@ -367,17 +378,38 @@ function emitClose(): void {
 
           <section class="col texts">
             <div>
-              <span class="form-label">正向提示</span>
+              <div class="label-row">
+                <span class="form-label">正向提示</span>
+                <button class="clear-btn" title="清空正向提示"
+                        :disabled="!form.positive_prompt"
+                        @click="clearField('positive_prompt', '正向提示')">
+                  <Icon name="clear" label="clear" />
+                </button>
+              </div>
               <textarea v-model="form.positive_prompt" class="field prompt-area"
                         placeholder="正向提示词"></textarea>
             </div>
             <div>
-              <span class="form-label">反向提示</span>
+              <div class="label-row">
+                <span class="form-label">反向提示</span>
+                <button class="clear-btn" title="清空反向提示"
+                        :disabled="!form.negative_prompt"
+                        @click="clearField('negative_prompt', '反向提示')">
+                  <Icon name="clear" label="clear" />
+                </button>
+              </div>
               <textarea v-model="form.negative_prompt" class="field prompt-area"
                         placeholder="反向提示词"></textarea>
             </div>
             <div>
-              <span class="form-label">备注</span>
+              <div class="label-row">
+                <span class="form-label">备注</span>
+                <button class="clear-btn" title="清空备注"
+                        :disabled="!form.note"
+                        @click="clearField('note', '备注')">
+                  <Icon name="clear" label="clear" />
+                </button>
+              </div>
               <textarea v-model="form.note" class="field note-area" placeholder="备注"></textarea>
             </div>
           </section>
@@ -471,6 +503,48 @@ function emitClose(): void {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
+  margin-bottom: 4px;
+}
+
+.label-row .form-label {
+  margin-bottom: 0;
+}
+
+.clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  border-radius: var(--radius);
+}
+
+.clear-btn:hover:not(:disabled) {
+  background: var(--control);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.clear-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.clear-btn .app-icon {
+  width: 16px;
+  height: 16px;
 }
 
 /* 正向 / 反向提示输入框保持完全相同的宽高 */

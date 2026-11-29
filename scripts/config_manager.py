@@ -75,7 +75,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # ---- Civitai 下载 ----
     # 同时下载的文件数
-    "DownloadMaxConcurrent": 2,
+    "DownloadMaxConcurrent": 4,
     # 单个文件的最大连接数 (Range 分片)
     "DownloadMaxConnections": 2,
     # 最大重试数 (0 = 无限制)
@@ -87,7 +87,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # ---- 以下配置不会随客户端更改动态修改 ----
     # 数据库写空闲多少分钟后自动执行 WAL checkpoint（0 = 关闭）
-    "DatabaseIdleCheckpointMinutes": 10,
+    "DatabaseIdleCheckpointMinutes": 30,
 }
 
 

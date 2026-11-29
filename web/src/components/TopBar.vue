@@ -72,7 +72,7 @@ function clearSearch(): void {
         <button class="icon-btn" data-panel="quick"
                 :class="{ toggled: store.quickOpen }"
                 title="快速调整" @click="toggleQuick">
-          <Icon name="preview-open" label="quick" />
+          <Icon name="setting-config" label="quick" />
         </button>
         <button class="icon-btn" title="全局设置" @click="store.settingsOpen = true">
           <Icon name="setting" label="settings" />
@@ -86,10 +86,11 @@ function clearSearch(): void {
       <button class="btn ghost small" @click="refresh">刷新</button>
       <button v-if="store.selecting" class="btn ghost small selection-exit"
               @click="exitSelectionMode">退出选择</button>
+      <button v-if="store.inSearch" class="btn ghost small" 
+              @click="clearSearch">退出搜索</button>
       <nav class="crumbs">
         <template v-if="store.inSearch">
-          <span class="crumb active">搜索结果 · {{ store.searchSummary }}</span>
-          <button class="btn ghost small" @click="clearSearch">退出搜索</button>
+          <span class="crumb active">搜索结果 : {{ store.searchSummary }}</span>
         </template>
         <template v-else>
           <template v-for="(crumb, index) in store.breadcrumbs" :key="crumb.path">

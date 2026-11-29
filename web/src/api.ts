@@ -296,10 +296,9 @@ export function formatTime(seconds: number): string {
   if (!seconds) return '—'
   const d = new Date(seconds * 1000)
   const pad = (n: number) => String(n).padStart(2, '0')
-  const now = new Date()
-  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
-  const date = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
-  return sameDay ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  // 统一显示为 YYYY/MM/DD HH:mm, 当日也不省略日期
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} `
+    + `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 export function sha256OfFile(file: File, onProgress?: (ratio: number) => void): Promise<string> {
